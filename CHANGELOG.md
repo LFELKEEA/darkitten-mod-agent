@@ -12,7 +12,7 @@
 - **Forge 1.20.1 骨架修复**：`mods.toml` 引用的 `loader_version_range`、`forge_version_range`、`minecraft_version_range` 在 `replaceProperties` 里补齐，新建工程不再在 `processResources` 阶段失败。
 - **Fabric 依赖修复**：本地 Maven 代理补上 `https://maven.fabricmc.net`，镜像模式不再丢失 `net.fabricmc:intermediary`，Fabric 1.21.11 工程在镜像下也能完成配置。
 - **构建 JDK 选择**：按工程 toolchain 与 wrapper 兼容上限挑 JDK，避免用 Java 25 起老 Gradle，或反过来用旧 JDK 编译新版本。
-- **验证**：真实构建 Fabric 1.21.11、Forge 1.20.1、NeoForge 1.21.1 全部 `BUILD SUCCESSFUL`；分片工程走完 freeze → brief → audit → merge → 幂等 merge → route → status，合并后的 Fabric 工程编译通过；mcdev 相关 175 项测试通过。全量 431 项中 405 项通过，其余 26 项仅因本机未安装 PySide6 / Pillow 无法导入，不是代码失败。
+- **验证**：真实构建 Fabric 1.21.11、Forge 1.20.1、NeoForge 1.21.1 全部 `BUILD SUCCESSFUL`；分片工程走完 freeze → brief → audit → merge → 幂等 merge → route → status，合并后的 Fabric 工程编译通过；安装 PySide6 / Pillow 后全量 658 项测试全部通过（184 秒）。
 
 ## 3.8.0 — 2026-11-22
 
