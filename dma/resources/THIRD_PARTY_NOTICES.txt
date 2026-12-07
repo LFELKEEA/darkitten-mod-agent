@@ -8,3 +8,19 @@
 
 本仓库中的 Java 探针源码（dma/resources/mcdev-probe）与 Forge 1.20.1 工程骨架
 （dma/resources/forge-1.20.1）同样保留上述版权与许可声明。
+
+版本矩阵、全版本模组工程模板、离线 API 签名索引与分片仲裁协议参考并移植自：
+
+  sikadi233/minecraft-dev（npm 包 minecraft-dev 0.15.1）
+  https://github.com/sikadi233-hub/minecraft-dev
+  Apache License 2.0, Copyright 2026 sikadi233
+
+原始 Apache-2.0 许可证与 NOTICE 全文见：
+  dma/resources/mcdev-templates/LICENSE-minecraft-dev.txt
+  dma/resources/mcdev-templates/NOTICE-minecraft-dev.txt
+
+涉及目录：
+  dma/resources/mcdev-templates/       各版本 Fabric / Forge / NeoForge 工程模板
+  dma/resources/mcdev-api-index/       1.7.10 – 26.3 的离线 API 签名索引
+  dma/mcdev/lines.py                   固定版本矩阵与坐标
+  dma/arbitration/                     分片契约、审计、合并与编译错误路由

@@ -171,6 +171,12 @@ def create_project(
         raise ProjectError("请填写 MC 版本。")
     if loader not in {"Forge", "Fabric", "NeoForge", "Quilt", "Architectury"}:
         raise ProjectError("加载器只能是 Forge、Fabric、NeoForge、Quilt 或 Architectury。")
+    try:
+        from .mcdev import templates as mcdev_templates
+
+        mc_version = mcdev_templates.canonical_mc_version(loader, mc_version)
+    except Exception:  # noqa: BLE001 - 版本规范化失败时按用户输入继续
+        pass
     base = Path(root).expanduser().resolve()
     target = base / mod_id
     target.mkdir(parents=True, exist_ok=True)
@@ -213,8 +219,10 @@ def create_project(
             "已生成可编译骨架。\n"
             if scaffolded
             else (
-                "内置骨架目前覆盖 Minecraft 1.20.1 的 Forge / Fabric / NeoForge。"
-                "当前版本或加载器没有内置骨架，助手会按目标版本核对官方模板后生成构建脚本。\n"
+                "内置骨架覆盖 Fabric 1.20.1/1.21.1/1.21.11/26.2/26.3、"
+                "Forge 1.7.10/1.12.2/1.16.5/1.20.1、"
+                "NeoForge 1.20.1/1.21.1/1.21.11/26.2/26.3。"
+                "当前版本或加载器不在矩阵内，助手会按目标版本核对官方模板后生成构建脚本。\n"
             )
         )
         if scaffold_error:

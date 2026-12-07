@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +28,7 @@ from . import devdocs, paths
 from .kernel.java import parse_java
 
 SCHEMA = "dma-apiindex/1"
+BUNDLED_DIRNAME = "mcdev-api-index"
 MAX_ENTRY_BYTES = 1_500_000
 MAX_ENTRIES = 8_000
 MAX_CLASSES = 25_000
@@ -210,6 +212,235 @@ def load(loader: str, jar: Path) -> dict[str, Any] | None:
     return _load(index_path(loader, jar))
 
 
+# ---------------------------------------------------------------------------
+# Bundled offline indexes (minecraft-dev 0.15.1, Apache-2.0)
+# ---------------------------------------------------------------------------
+
+_BUNDLED_CACHE: dict[str, dict[str, Any] | None] = {}
+_HEADING_RE = re.compile(r"^##\s+([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+)\s*$")
+_MEMBER_RE = re.compile(r"^-\s+(.+?);?\s*$")
+_MODIFIERS_RE = re.compile(
+    r"^(?:(?:public|protected|private|static|final|abstract|default|"
+    r"synchronized|native|strictfp)\s+)+"
+)
+
+
+def bundled_root() -> Path:
+    """``dma/resources/mcdev-api-index``（打包后从 ``_MEIPASS`` 取）。"""
+    if getattr(sys, "frozen", False):
+        base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+        return base / "dma" / "resources" / BUNDLED_DIRNAME
+    return Path(__file__).resolve().parent / "resources" / BUNDLED_DIRNAME
+
+
+def bundled_versions(loader: str) -> list[str]:
+    """内置索引覆盖的完整版本列表；只认 `1.20.1` 这类版本号文件。"""
+    directory = bundled_root() / str(loader or "").strip().lower()
+    if not directory.is_dir():
+        return []
+    return sorted(
+        item.stem for item in directory.glob("*.md") if re.match(r"^\d+\.\d+", item.stem)
+    )
+
+
+def bundled_mc_version(loader: str, mc: str) -> str | None:
+    """把版本线/完整版本映射到内置索引文件对应的完整版本。"""
+    key = str(loader or "").strip().lower()
+    versions = bundled_versions(key)
+    if not versions:
+        return None
+    requested = str(mc or "").strip()
+    if requested in versions:
+        return requested
+    try:
+        from .mcdev import lines
+
+        platform = lines.platform_of(key)
+        if platform is None:
+            return None
+        resolved = str(lines.resolve_line(platform, requested)["default_mc_version"])
+        if resolved in versions:
+            return resolved
+    except Exception:  # noqa: BLE001 - 版本解析失败就按无内置索引处理
+        return None
+    return None
+
+
+def _split_params(text: str) -> list[str]:
+    """按顶层逗号拆参数列表；泛型里的逗号不拆。"""
+    parts: list[str] = []
+    depth = 0
+    current: list[str] = []
+    for char in str(text):
+        if char in "<([{":
+            depth += 1
+        elif char in ">)]}":
+            depth = max(0, depth - 1)
+        if char == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        current.append(char)
+    tail = "".join(current).strip()
+    if tail:
+        parts.append(tail)
+    return [part for part in parts if part]
+
+
+def _strip_type_parameters(text: str) -> str:
+    value = text.lstrip()
+    while value.startswith("<"):
+        depth = 0
+        end = -1
+        for index, char in enumerate(value):
+            if char == "<":
+                depth += 1
+            elif char == ">":
+                depth -= 1
+                if depth == 0:
+                    end = index
+                    break
+        if end < 0:
+            break
+        value = value[end + 1 :].lstrip()
+    return value
+
+
+def _parse_member(line: str, simple_class: str) -> dict[str, Any] | None:
+    text = str(line).strip()
+    if text.startswith("- "):
+        text = text[2:].strip()
+    text = text.rstrip(";")
+    modifiers_match = _MODIFIERS_RE.match(text)
+    modifiers_text = modifiers_match.group(0) if modifiers_match else ""
+    modifiers = modifiers_text.split()
+    rest = text[len(modifiers_text) :].strip()
+    rest = _strip_type_parameters(rest)
+    open_at = rest.find("(")
+    if open_at < 0:
+        # Field: `<type> <name>`.
+        match = re.match(r"^(.+?)\s+([A-Za-z_$][\w$]*)$", rest)
+        if not match:
+            return None
+        return {
+            "hit": "field",
+            "name": match.group(2),
+            "type": match.group(1).strip(),
+            "modifiers": modifiers,
+            "static": "static" in modifiers,
+        }
+    close_at = rest.rfind(")")
+    if close_at < open_at:
+        return None
+    before = rest[:open_at].strip()
+    name_match = re.search(r"([A-Za-z_$][\w$]*)$", before)
+    if not name_match:
+        return None
+    name = name_match.group(1)
+    returns = before[: name_match.start()].strip()
+    # javap 打印构造器时用全限定类名、没有返回类型：`com.example.Foo()`。
+    constructor = name == simple_class and (not returns or returns.endswith("."))
+    if constructor:
+        returns = ""
+    params = _split_params(rest[open_at + 1 : close_at])
+    return {
+        "hit": "method",
+        "name": "<init>" if constructor else name,
+        "params": params,
+        "returns": returns,
+        "modifiers": modifiers,
+        "static": "static" in modifiers,
+        "constructor": constructor,
+    }
+
+
+def _parse_bundled_markdown(text: str, loader: str, source: Path) -> dict[str, Any]:
+    classes: dict[str, dict[str, Any]] = {}
+    current: str | None = None
+    for raw in str(text).splitlines():
+        heading = _HEADING_RE.match(raw)
+        if heading:
+            current = heading.group(1)
+            classes[current] = {
+                "kind": "class",
+                "modifiers": ["public"],
+                "extends": "",
+                "implements": [],
+                "methods": [],
+                "fields": [],
+                "path": source.name,
+            }
+            continue
+        if current is None:
+            continue
+        member = _MEMBER_RE.match(raw.strip())
+        if not member:
+            continue
+        simple = current.rsplit(".", 1)[-1]
+        parsed = _parse_member(member.group(1), simple)
+        if parsed is None:
+            continue
+        if parsed.pop("hit") == "method":
+            classes[current]["methods"].append(parsed)
+        else:
+            classes[current]["fields"].append(parsed)
+
+    for record in classes.values():
+        methods = record["methods"]
+        if methods and all(
+            "abstract" in method["modifiers"] or "default" in method["modifiers"]
+            for method in methods
+        ) and not any(method.get("constructor") for method in methods):
+            record["kind"] = "interface"
+
+    counts = {
+        "classes": len(classes),
+        "methods": sum(len(item["methods"]) for item in classes.values()),
+        "fields": sum(len(item["fields"]) for item in classes.values()),
+        "entries": 1,
+        "bytes": len(str(text).encode("utf-8")),
+    }
+    return {
+        "schema": SCHEMA,
+        "loader": str(loader or "").lower(),
+        "source": str(source),
+        "built_at": "",
+        "bundled": True,
+        "truncated": "TRUNCATED" in text,
+        "counts": counts,
+        "classes": dict(sorted(classes.items())),
+    }
+
+
+def load_bundled(loader: str, mc: str = "") -> tuple[dict[str, Any] | None, Path | None]:
+    """读取随程序附带的离线 API 签名索引。
+
+    没有 sources.jar 或下载失败时用它兜底；索引已注明截断与命名空间
+    （例如 Fabric 的 intermediary），查询结果只用于定位签名，不能凭它
+    臆造类型名。
+    """
+    version = bundled_mc_version(loader, mc)
+    if version is None:
+        return None, None
+    path = bundled_root() / str(loader or "").strip().lower() / f"{version}.md"
+    if not path.is_file():
+        return None, None
+    try:
+        stamp = f"{path}:{path.stat().st_mtime_ns}"
+    except OSError:
+        stamp = str(path)
+    if stamp in _BUNDLED_CACHE:
+        return _BUNDLED_CACHE[stamp], path
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        _BUNDLED_CACHE[stamp] = None
+        return None, path
+    index = _parse_bundled_markdown(text, loader, path)
+    _BUNDLED_CACHE[stamp] = index
+    return index, path
+
+
 def ensure(
     loader: str,
     mc: str = "",
@@ -230,14 +461,30 @@ def ensure(
     if jar is None:
         jar = devdocs.cached_sources(loader, mc, version)
     if jar is None or not Path(jar).is_file():
+        bundled, bundled_path = load_bundled(loader, mc or version)
+        if bundled is not None:
+            notes.append(
+                f"没有 sources.jar，改用内置离线索引 {Path(bundled_path).name}"
+                "（固定版本工件，可能已截断；签名以官方文档为准）。"
+            )
+            return bundled, None, notes
+        available = "、".join(bundled_versions(loader)) or "无"
         notes.append(
-            "没有可用的 sources.jar；请先调用 resource_ensure kind=sources 或 dev_docs action=sources。"
+            "没有可用的 sources.jar，也没有该版本的内置离线索引"
+            f"（内置版本：{available}）。请先调用 resource_ensure kind=sources "
+            "或 dev_docs action=sources。"
         )
         return None, None, notes
     try:
         index = build(jar, loader, progress=progress, force=force)
     except Exception as exc:  # noqa: BLE001
         notes.append(f"构建签名索引失败：{exc}")
+        bundled, bundled_path = load_bundled(loader, mc or version)
+        if bundled is not None:
+            notes.append(
+                f"已退回内置离线索引 {Path(bundled_path).name}。"
+            )
+            return bundled, Path(jar), notes
         return None, Path(jar), notes
     if index.get("truncated"):
         notes.append(
@@ -348,6 +595,7 @@ def stats(index: dict[str, Any]) -> dict[str, Any]:
         "loader": index.get("loader", ""),
         "source": index.get("source", ""),
         "built_at": index.get("built_at", ""),
+        "bundled": bool(index.get("bundled")),
         "truncated": bool(index.get("truncated")),
         "counts": index.get("counts") or {},
     }

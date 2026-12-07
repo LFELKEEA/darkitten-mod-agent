@@ -62,6 +62,7 @@ repositories {
 }
 
 dependencies {
+    // [mc:dependencies]
     implementation "net.neoforged:neoforge:${neo_version}"
 
     testImplementation platform('org.junit:junit-bom:5.10.2')

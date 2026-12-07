@@ -1333,7 +1333,7 @@ CHANNEL.registerMessage(0, MyPacket.class, MyPacket::encode, MyPacket::decode, M
 ## 高频错误
 - 1.21+ 还写 `recipes` / `loot_tables` / `tags/blocks`。
 - NeoForge 1.20.5+ 还写 `mods.toml`。
-- 1.21.4+ 只有 `models/item` 没有 `assets/<ns>/items`。
+- 1.21.4+ 只写 `models/item`，忘了 `assets/<ns>/items` 物品定义。
 - Java 17 编译 1.21.x，或 Java 21 编译 26.x。
 - 26.x 还配 Yarn 映射或 `new ResourceLocation`。
 - 混淆名残留：class_1234 / method_5678_。
@@ -1489,6 +1489,254 @@ CHANNEL.registerMessage(0, MyPacket.class, MyPacket::encode, MyPacket::decode, M
 - [ ] 校验和与下载链接可用
 """,
     },
+    {
+        "id": "intake",
+        "name": "开工前信息核对",
+        "description": "写模组/附属前一次性问全版本、加载器、JDK、验证方式与兼容性；已给的不重复问，用户授权时按默认值并说明。",
+        "body": """# 开工前信息核对（intake）
+
+## 铁律
+1. **一次问全**：版本、加载器、JDK、验证方式、兼容性放同一轮提问，不挤牙膏。
+2. **不重复问**：用户消息里已经写了的直接采用。
+3. **授权默认**：用户说“你决定/随便/按推荐”时不再问，按本文默认值走，并在回复开头注明选了哪个默认、为什么。
+4. **问的时候带原因**：说明这个答案会怎样改变方案。
+
+## 必问清单（模组 / 附属）
+| 问题 | 为什么问 | 未回答时的默认 |
+|---|---|---|
+| 加载器：Fabric / Forge / NeoForge | 决定构建插件、元数据文件名与 API 入口 | NeoForge（现代线）或按目标版本取可用项 |
+| MC 版本 | 决定 Java 级别、映射、数据目录、物品定义格式 | 该加载器最新稳定线；26.x 生态未跟上时退回 1.21.x |
+| 本机 JDK 版本 / 装了几套 | 1.7.10/1.12.2/1.16.5 要 JDK 8，1.18–1.20.4 要 17，1.20.5–1.21.x 要 21，26.x 要 25 | 按版本矩阵默认；缺 JDK 用 resource_ensure kind=jdk 拉取 |
+| 是否需要 GameTest / 开发端冒烟 | 决定验收证据；起客户端会占内存、弹窗口 | 只跑 build + 静态检查 |
+| 允许 runClient / runServer 吗 | 常驻进程需要额外授权与端口 | 不启动，先 build |
+| 网络能否拉依赖 | 拉不到就要 libs/ 本地 jar + compileOnly | 先试在线，失败再问本地 jar |
+| 要兼容哪些模组/附属（softdepend 列表） | 决定 compileOnly、软依赖门卫与加载顺序 | 无 |
+| 附属：目标模组 + 目标模组版本 | 决定扩展点与 maven 坐标 | 目标模组最新稳定版 |
+
+## 场景速查
+| 场景 | 必问 | 默认 |
+|---|---|---|
+| 新模组 | 加载器、MC 版本、功能需求 | NeoForge / Fabric + 最新稳定线 |
+| 老线模组 | 1.7.10 还是 1.12.2、Forge 版本、是否混合端 | 1.12.2 + 纯 Forge |
+| 附属 addon | 目标模组、MC 版本、模组版本、扩展点 | 目标模组最新版 |
+| 大型模组 | 模块清单（命令/监听/存储/GUI）、是否分片 | 3 个以上模块走 mc_arbitrate |
+
+## 与分片的关系
+委派分片之前必须完成信息核对：分片契约一旦冻结，改平台/版本要重新 freeze，
+代价比一开始多问一句大得多。
+
+## 记录
+确认后的参数写进工程笔记或 .mcdev/reports/，同一工程下次不再问。
+""",
+    },
+    {
+        "id": "java-build",
+        "name": "Java 与 Gradle 构建",
+        "description": "MC 1.7.10–26.x 的 Java/Gradle 配对、wrapper、foojay、依赖仓库与常见构建报错。",
+        "body": """# Java 与 Gradle 构建（java-build）
+
+## 总原则
+1. 构建问题先查版本时代表；版本/JDK 配对错误是 MC 构建第一大坑。
+2. 优先用工程自带 wrapper（gradlew / gradlew.bat），不要假设机器上有 gradle。
+3. 现代线（1.18.2+）用 foojay toolchain 自动下载 JDK；老线（1.7.10/1.12.2）必须手动装 Java 8 并设 JAVA_HOME。
+4. 不确定时先用 version_facts / catalog_query 查当前生态版本。
+
+## 版本时代表
+| MC 版本 | Java 编译级别 | Gradle | 说明 |
+|---|---|---|---|
+| 1.7.10 | 8 | 老 wrapper 2.x~3.x / 模板 7.4.2 | ForgeGradle 1.2 fork；无 Fabric/NeoForge |
+| 1.12.2 | 8 | 4.9 | ForgeGradle 3/4 + MCP |
+| 1.16.5 | 8~16 | 7.3.3 | ForgeGradle 5；Fabric 也有 |
+| 1.18.2–1.20.4 | 17 | 7.6+ | Forge 到 1.20.1 为止；NeoForge 1.20.1 起 |
+| 1.20.5–1.21.x | 21 | 8.5+ | 当前主流稳定线 |
+| 26.2 / 26.3 | 25 | 8.14+（模板钉 9.x） | Fabric 已支持；NeoForge 26.3 可能只有 beta |
+
+补充：
+- 1.20.5 是 Java 21 分界点；26.x 要求 Java 25。
+- Gradle 与 JDK 配对：Java 25 需 Gradle ≥ 8.14；Java 21 需 ≥ 8.5；Java 17 需 ≥ 7.3。
+- 老线 Gradle 2~4.x 只能跑在 Java 8 上，用现代 JDK 启动会直接失败。
+
+## Gradle wrapper
+- 四个文件缺一不可：gradlew、gradlew.bat、gradle/wrapper/gradle-wrapper.jar、gradle-wrapper.properties。
+- distributionUrl 决定 Gradle 版本；已有 Gradle 时用 `gradle wrapper --gradle-version X` 重建。
+- Windows 调 .bat 要经 cmd：`cmd /c "gradlew.bat build"`；路径带空格要引号。
+
+## JDK 策略
+- 现代线：settings.gradle(.kts) 加 foojay-resolver-convention，toolchain 声明编译级别，缺 JDK 自动下载。
+- 老线：装 JDK 8，JAVA_HOME 指向它；sourceCompatibility/targetCompatibility 直接写 1.8。
+- JAVA_HOME 决定运行 Gradle 的 JVM，toolchain 决定编译级别，两者可以不同。
+
+## 依赖仓库
+| 用途 | 仓库 |
+|---|---|
+| Fabric | https://maven.fabricmc.net/ |
+| NeoForge | https://maven.neoforged.net/releases |
+| Forge | https://maven.minecraftforge.net/ |
+| CurseForge 模组 | https://cursemaven.com（curse.maven:<slug>-<projectId>:<fileId>） |
+| Modrinth 模组 | https://api.modrinth.com/maven（maven.modrinth:<slug>:<version>） |
+| 通用 | mavenCentral() / gradlePluginPortal() |
+
+## 常用任务
+`gradlew build`、`clean build`、`runServer` / `runClient`、`runData`、`tasks`、
+`build --offline`、`build -x test`、`--stop`。
+DMA 里对应：build_project（build/lint）、mcdev_prepare（启动开发端）、resource_ensure（环境）。
+
+## 常见坑
+1. Gradle/JDK 配对错误：`Unsupported class file major version` 或 daemon 起不来。
+2. 首次构建慢：下载 Gradle + JDK + 依赖 5~15 分钟正常，不是卡死。
+3. daemon 内存不足：gradle.properties 设 `org.gradle.jvmargs=-Xmx2G`。
+4. Windows 路径带空格：.bat 必须经 cmd 且正确引号。
+5. 依赖找不到：仓库没配齐；SNAPSHOT 旧坐标可能已下线。
+6. JAVA_HOME 指向错误 JDK：多 JDK 机器最常见。
+7. 代理/镜像：只镜像 Maven Central 与插件门户；Fabric/NeoForge/Forge 官方仓库不要镜像。
+8. 网络报错先区分 DNS、TCP 被拦、只有构建依赖被墙，再决定 flush DNS / 代理 / 本地 jar。
+""",
+    },
+    {
+        "id": "sharded-arbitration",
+        "name": "分片仲裁开发",
+        "description": "跨 3 个以上模块时用 mc_arbitrate：冻结契约 → 分片 BRIEF → 审计 → 合并 → 编译错误路由。",
+        "body": """# 分片仲裁开发（sharded-arbitration）
+
+任务跨 **3 个以上模块**（命令、监听器、存储、GUI、网络）时用 `mc_arbitrate`；
+单文件或两个文件的小改走普通路径：edit_file → build_project。
+
+引擎是确定性的：**任何 action 都不调用模型**。DMA 没有子代理工具时按 BRIEF
+逐个实现，但写作用域仍按 manifest 约束。
+
+## 目录协议
+```
+.mcdev/
+├─ contract/contract.json          冻结符号表、线程模型、事件优先级、白名单指纹
+├─ contract/stubs/*.java           每个分片要实现的接口 / DTO
+├─ contract/api-allowlist.json     分片允许 import 的类
+├─ shards/<shard>/BRIEF.md         三段式任务书（所有分片共享同一前缀）
+├─ shards/<shard>/RegistrationManifest.json  需要共享文件做什么
+├─ shards/<shard>/audit-findings.json        最近一次审计结果
+├─ shards/<shard>/compile-routes.json        编译错误归属
+├─ reports/merge-report.md         合并写了/跳过/拒绝了什么
+└─ reports/run-status.json         进度、重试、编排器
+```
+
+分片**绝不**手改主类、fabric.mod.json / mods.toml / neoforge.mods.toml、
+build.gradle(.kts)、plugin.yml 或别的分片包；这些需求写进 manifest，由 merge 统一应用。
+
+## 循环
+1. freeze：`{"action":"freeze","platform":"fabric","minecraftVersion":"1.21.11","modules":["command","storage","gui"]}`
+2. brief：每分片一份任务书，Block1+Block2 前缀一致。
+3. 按 BRIEF 实现各分片；只写 ownedFiles（packageScope 内），共享需求写 manifest。
+4. audit：21 条确定性规则。verdict=reject 只把 findings 交回该分片，最多重试 maxAuditRetries（默认 3）。
+5. merge：依赖、生命周期语句、主类字段、JSON 元数据一次写入；ownership 冲突直接 abort，不写任何文件。
+6. build_project。
+7. route：把 `file:line: error:` 映射回分片；只修被路由的分片，最多 maxCompileRounds 轮。
+8. status：看每分片 brief/manifest/findings/重试与整体状态。
+
+## 硬规则
+- 不要为了编译通过去改冻结契约。契约错了就 escalate → 改契约 → freeze(force=true) → 只重跑受影响分片。
+- route 出现 contractCollapse（同一符号在 ≥50% 分片缺失）说明契约不完整，不是 N 个分片同时写错。
+- route 是替换不是累计：每次用新日志重写该分片的 compile-routes.json。
+- merge 只计真实写入：第二次 merge 显示 written=0 / unchanged=N 是幂等，不是失败。
+- findings 是证据：带 file:line 和触发文本。修因，不要删掉处理器来消警告。
+- 签名来自 api_lookup / dev_docs，不靠记忆。
+- 审计是正则规则集，编译器才是最终裁判。
+
+## 平台限制
+- Fabric/Forge/NeoForge 入口没有 onDisable：manifest 里的 onDisableStatements
+  会被 merge 以 missing-anchor 跳过，拆除逻辑用事件做。
+- 写盘隔离靠 manifest + write-outside-scope 审计，不是文件系统沙箱。
+""",
+    },
+    {
+        "id": "major-mods",
+        "name": "大型模组附属开发",
+        "description": "给 Thaumcraft/Tinkers/Botania/Twilight/AE2/Mekanism/IC2/Thermal/SlashBlade 与现代模组写附属：软依赖、compileOnly、坐标、扩展点。",
+        "body": """# 大型模组附属开发（major-mods）
+
+## 前置
+构建/Java 版本问题同时读 java-build；老线模组本体开发读 forge-scaffold / fabric-scaffold / neoforge-scaffold。
+
+## 铁律
+- 每个模组的坐标、modid、API 入口以官方文档、Modrinth/CurseForge 页面或反编译源码为准，禁止凭记忆。
+- fileId 会随 CurseForge 迁移变化，不要把示例数字写死。
+- 老线生态已冻结：不要把现代线的 maven 坐标或 API 套到 1.7.10/1.12.2。
+
+## 软依赖检测
+### 老线 Forge（1.7.10 / 1.12.2）
+```java
+@Optional.Method(modid = "thaumcraft")
+public static void registerTC() { /* 引用 thaumcraft.api */ }
+
+if (Loader.isModLoaded("thaumcraft")) registerTC();
+```
+- `@Optional.Method` 包位置：1.7.10 `cpw.mods.fml.common.Optional`；1.12.2 `net.minecraftforge.fml.common.Optional`。
+- modid 大小写敏感：Thaumcraft 1.7.10 是 `Thaumcraft`、1.12.2 是 `thaumcraft`；Twilight 是 `TwilightForest` / `twilightforest`。
+- 不确定时双写兜底：`Loader.isModLoaded("Mekanism") || Loader.isModLoaded("mekanism")`。
+
+### 现代线（1.20.1 Forge / 1.21.1+ / 26.x NeoForge）
+```java
+if (ModList.get().isLoaded("create")) { /* 引用 create API */ }
+```
+- 不再用 @Optional（仅老线）。
+- mods.toml / neoforge.mods.toml 里声明 `optional = true`。
+- 现代 modid：`create`、`botania`、`ae2`、`mekanism`、`ars_nouveau`、`farmersdelight`、`curios`、`jei`、`roughlyenoughitems`、`patchouli`。
+
+### 反射兜底
+compileOnly 的类运行期可能不存在；方法级 try/catch 接 `ClassNotFoundException | NoClassDefFoundError`。
+NoClassDefFoundError 是 Error，普通 catch 抓不到，必须显式列。
+
+## compileOnly
+- 产物 jar 里不得出现目标模组类；运行期由 mods/ 里的本体提供。
+- 优先官方 API/`:api`/`:dev`/`:deobf` classifier；只有完整 jar 时也可以 compileOnly，但禁止打包。
+- 写了 `implements IGasHandler` 而模组缺席会类加载崩溃；门卫顺序：@Optional > isModLoaded > 反射。
+
+## 坐标
+```groovy
+repositories {
+    maven { url 'https://cursemaven.com' }
+    maven { url 'https://api.modrinth.com/maven' }
+}
+dependencies {
+    // 1.12.2 ForgeGradle 3 常配 fg.deobf；1.7.10 FG1.2 直接 compileOnly
+    compileOnly fg.deobf('curse.maven:applied-energistics-2-223794:<fileId>')
+    compileOnly 'maven.modrinth:<slug>:<version>'
+}
+```
+- curse.maven 格式：`curse.maven:<slug>-<projectId>:<fileId>`。
+- 官方 maven > Modrinth maven > curse.maven；能用官方 dev/deobf/api classifier 就别用完整 jar。
+- 1.7.10 绝大多数模组没有官方 maven，一律 curse.maven。
+
+## 逐模组索引（modid / API / 扩展点）
+| 模组 | 1.7.10 / 1.12.2 modid | API 入口 | 扩展点 |
+|---|---|---|---|
+| Thaumcraft | Thaumcraft / thaumcraft | thaumcraft.api | 要素、坩埚、注魔、研究 |
+| Tinkers Construct | TConstruct / tconstruct | tconstruct.library | TConstructRegistry / TinkerRegistry、冶炼炉、强化 |
+| Botania | Botania / botania | vazkii.botania.api | 功能花/产能花、花药合成 |
+| Twilight Forest | TwilightForest / twilightforest | 无公开 API | 维度检测 + Forge 事件 |
+| AE2 | appliedenergistics2（两线同） | appeng.api | rv2 与 rv6 完全不同；1.12.2 有 @AEPlugin |
+| Mekanism | Mekanism（双写）/ mekanism | mekanism.api | 机器配方、气体/能量接口 |
+| IC2 | IC2 / ic2 | ic2.api | 能量接口、Recipes 静态表、CropRegisterEvent |
+| Thermal Expansion | ThermalExpansion（仅 1.7.10） | cofh.api | RF 接口、ThermalExpansionHelper |
+| Draconic Evolution | DraconicEvolution（仅 1.7.10） | …draconicevolution.api | IExtendedRFStorage |
+| SlashBlade | flammpfeil.slashblade（两线同） | mods.flammpfeil.slashblade | 自有事件总线、命名剑注册 |
+
+现代线：Create（`com.simibubi.create.api`）、Botania（FunctionalFlowerBlockEntity）、
+AE2（GridServices / ICellHandler / ICraftingProvider）、Mekanism（数据包配方 / 能力接口）、
+Ars Nouveau（glyph/ritual/perk/familiar 注册表）、Farmer's Delight（cutting/cooking 配方 JSON）、
+Curios（ICurioItem）、JEI（@JeiPlugin）、REI（@REIPlugin，Dist.CLIENT）、Patchouli（书本体数据驱动）。
+
+## 联动挂钩
+- 模组自有静态配方表：ThaumcraftApi、TinkerRegistry、BotaniaAPI、ThermalExpansionHelper、Recipes.macerator、MekanismAPI.recipeHelper()；注册时机在模组 init 后。
+- 数据驱动：1.12.2+ 的 JSON recipes / TC6 research；1.7.10 只能代码注册。
+- 事件总线：Forge 总线 vs 模组自有总线（SlashBladeHooks、AE2 @AEPlugin）；接口实现即接入（IEnergySink、IGasHandler）。
+- 1.7.10 没有 RegistryEvent，只能挂 FML 生命周期；1.12.2 有 RegistryEvent.Register。
+
+## 老线坑
+1. FG 1.2 没有 fg.deobf；1.12.2 FG3 必须 fg.deobf，否则 SRG 类名对不上。
+2. 同一模组跨线 API 包名可能完全不同，禁止把 1.12.2 代码抄进 1.7.10。
+3. modid 大小写写错，isModLoaded 永远 false，功能静默缺失。
+4. 混合端（KCauldron/Thermos/Mohist）会改写 mod 方法，行为可能不同。
+""",
+    },
 ]
 
 
@@ -1594,6 +1842,24 @@ SKILL_HINTS: dict[str, tuple[str, ...]] = {
     "publishing-ci": (
         "发布", "ci", "github actions", "modrinth", "curseforge", "工作流",
         "构建矩阵", "版本号", "校验和",
+    ),
+    "intake": (
+        "新模组", "新工程", "从零", "开工", "需求澄清", "确认需求",
+        "什么版本", "哪个版本", "加载器选", "兼容哪些", "jdk 版本", "环境核对",
+    ),
+    "java-build": (
+        "构建", "gradle", "wrapper", "jdk", "java 版本", "编译失败", "依赖解析",
+        "unsupported class file", "daemon", "foojay", "toolchain", "gradle 版本",
+    ),
+    "sharded-arbitration": (
+        "分片", "多模块", "模块化", "仲裁", "shard", "mc_arbitrate",
+        "并行开发", "命令+监听", "命令监听存储", "冻结契约",
+    ),
+    "major-mods": (
+        "附属", "addon", "联动", "软依赖", "compileonly", "cursemaven",
+        "thaumcraft", "tinkers", "twilight", "ae2", "appliedenergistics",
+        "ic2", "thermal expansion", "slashblade", "draconic", "植物魔法",
+        "匠魂", "神秘时代", "暮色森林", "拔刀剑",
     ),
 }
 

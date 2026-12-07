@@ -146,8 +146,17 @@ class CrashAndSkillsTest(unittest.TestCase):
     def test_new_builtin_skills_present(self) -> None:
         ids = {item["id"] for item in skills.BUILTIN_SKILLS}
         for key in ("version-facts", "multiversion", "access-widener-transformer",
-                    "gametest", "architecture-patterns", "publishing-ci"):
+                    "gametest", "architecture-patterns", "publishing-ci",
+                    "intake", "java-build", "sharded-arbitration", "major-mods"):
             self.assertIn(key, ids)
+
+    def test_skill_hints_only_reference_builtins(self) -> None:
+        ids = {item["id"] for item in skills.BUILTIN_SKILLS}
+        unknown = sorted(set(skills.SKILL_HINTS) - ids)
+        self.assertEqual(unknown, [])
+        swarm = next(item for item in skills.BUILTIN_SKILLS
+                     if item["id"] == "sharded-arbitration")
+        self.assertIn("mc_arbitrate", swarm["body"])
 
     def test_new_tools_registered(self) -> None:
         names = set(tool_schema.names())

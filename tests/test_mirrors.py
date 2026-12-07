@@ -106,6 +106,12 @@ class MirrorHelperTests(TempDataCase):
         self.assertFalse(mirrors.needs_mirror("Could not find foo:bar:1.0."))
         self.assertFalse(mirrors.needs_mirror("Connection refused"))
 
+    def test_fabric_maven_is_a_mirror_source(self) -> None:
+        # 镜像启用后所有仓库都被改写到本地代理，代理必须能自己拉 Fabric 的
+        # intermediary / loader，否则 Fabric 工程会在配置阶段直接失败。
+        bases = {base for _, base in mirrors.SOURCES}
+        self.assertIn("https://maven.fabricmc.net", bases)
+
     def test_module_synthesis(self) -> None:
         version = {
             "id": "1.21.1",

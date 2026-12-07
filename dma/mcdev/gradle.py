@@ -54,41 +54,135 @@ class GradleError(RuntimeError):
     pass
 
 
-_JAVA_CACHE: tuple[str, str] | None = None
+_JAVA_CACHE: dict[str, tuple[str, str] | None] = {}
+
+_GRADLE_WRAPPER_RE = re.compile(
+    r"gradle-(\d+)\.(\d+)(?:\.\d+)?-(?:bin|all)\.zip"
+)
 
 
-def _preferred_java() -> tuple[str, str] | None:
-    """1.20.1 优先 Java 17；没有就退到 21，避免拿 Java 25 跑 Gradle 8.8。"""
-    global _JAVA_CACHE
-    if _JAVA_CACHE is not None:
-        return _JAVA_CACHE or None
+def gradle_wrapper_version(project_dir: str | Path) -> tuple[int, int] | None:
+    """从 wrapper 配置里读 Gradle 主/次版本；读不到返回 None。"""
+    path = Path(str(project_dir)) / "gradle" / "wrapper" / "gradle-wrapper.properties"
+    if not path.is_file():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    match = _GRADLE_WRAPPER_RE.search(text)
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+def max_java_for_gradle(major: int) -> int:
+    """Gradle 主版本能运行的最大 JDK（保守值，避免 daemon 直接拒绝启动）。"""
+    if major <= 4:
+        return 10
+    if major == 5:
+        return 12
+    if major == 6:
+        return 15
+    if major == 7:
+        return 18
+    if major == 8:
+        return 21
+    return 25
+
+
+def _installed_java_rows() -> list[tuple[int, str, str]]:
     from .. import envcheck
 
-    found: list[tuple[int, str, str]] = []
+    rows: list[tuple[int, str, str]] = []
     for home in envcheck.java_homes():
         version = envcheck.java_version_at(home) or envcheck.probe_java_home(home)
         if not version:
             continue
-        found.append((envcheck.java_major(version), str(home), version))
-    chosen: tuple[str, str] | None = None
-    for wanted in (17, 21):
-        for major, home, version in found:
-            if major == wanted:
-                chosen = (home, version)
-                break
-        if chosen:
-            break
-    if chosen is None and found:
-        major, home, version = min(
-            found, key=lambda row: (envcheck.java_rank(row[0]), -row[0])
+        rows.append((envcheck.java_major(version), str(home), version))
+    return rows
+
+
+def _java_for_project(project_dir: str | Path) -> tuple[str, str] | None:
+    """按工程要求选 Gradle 的 JVM，而不是全局写死 17/21。
+
+    优先级：构建脚本里的 toolchain 要求 → Gradle wrapper 的兼容上限 →
+    17 / 21 / 25 / 8 的顺序偏好。老线缺 JDK 8 时给可读错误，不让 Gradle
+    在启动阶段抛一句看不懂的 ``Unsupported class file major version``。
+    """
+    root = Path(str(project_dir)).expanduser()
+    required = required_java_major(root)
+    rows = _installed_java_rows()
+    if required is not None:
+        match = next((row for row in rows if row[0] == required), None)
+        if match:
+            return match[1], match[2]
+        known = "、".join(f"JDK {major}" for major in sorted({row[0] for row in rows})) or "无"
+        raise GradleError(
+            f"这个工程要求 JDK {required}，但本机没有检测到（已安装：{known}）。"
+            f"请先在「环境」页安装 JDK {required}，或把 build.gradle 里的 "
+            f"JavaLanguageVersion.of({required}) 改成本机已有的版本。"
         )
-        chosen = (home, version)
-    _JAVA_CACHE = chosen or ("", "")
+
+    wrapper = gradle_wrapper_version(root)
+    max_major = max_java_for_gradle(wrapper[0]) if wrapper else None
+    candidates = [
+        row for row in rows if max_major is None or row[0] <= max_major
+    ]
+    if not candidates:
+        installed = "、".join(f"JDK {row[0]}" for row in sorted(rows)) or "无"
+        if wrapper:
+            limit = f"Gradle {wrapper[0]}.{wrapper[1]} 只能运行在 JDK {max_major} 及以下"
+        else:
+            limit = f"该工程要求 JDK {max_major} 及以下"
+        raise GradleError(
+            f"{limit}，但本机检测到的 JDK 都更新（已安装：{installed}）。"
+            "请安装匹配的 JDK（1.7.10/1.12.2/1.16.5 通常需要 JDK 8），"
+            "或换成使用新版本 Gradle 的工程。"
+        )
+    allowed = {row[0] for row in candidates}
+    for wanted in (17, 21, 25, 8):
+        if wanted not in allowed:
+            continue
+        match = next(row for row in candidates if row[0] == wanted)
+        return match[1], match[2]
+    best = max(candidates, key=lambda row: row[0])
+    return best[1], best[2]
+
+
+def _preferred_java(project_dir: str | Path | None = None) -> tuple[str, str] | None:
+    """工程感知的 Gradle JVM 选择；没有工程上下文时保持旧行为。"""
+    key = str(Path(str(project_dir)).expanduser()) if project_dir else ""
+    if key in _JAVA_CACHE:
+        return _JAVA_CACHE[key] or None
+    if project_dir:
+        chosen = _java_for_project(project_dir)
+    else:
+        from .. import envcheck
+
+        found = _installed_java_rows()
+        chosen = None
+        for wanted in (17, 21):
+            for major, home, version in found:
+                if major == wanted:
+                    chosen = (home, version)
+                    break
+            if chosen:
+                break
+        if chosen is None and found:
+            major, home, version = min(
+                found, key=lambda row: (envcheck.java_rank(row[0]), -row[0])
+            )
+            chosen = (home, version)
+    _JAVA_CACHE[key] = chosen
     return chosen
 
 
 def build_env(
-    *, windows_trust: bool | None = None, slow: bool = False
+    *,
+    windows_trust: bool | None = None,
+    slow: bool = False,
+    project_dir: str | Path | None = None,
 ) -> dict[str, str]:
     """Gradle 子进程环境：固定 JDK、放宽超时、必要时用 Windows 根证书。
 
@@ -111,7 +205,7 @@ def build_env(
         except Exception:
             windows_trust = False
 
-    java = _preferred_java()
+    java = _preferred_java(project_dir)
     return core_gradle.build_env(
         windows_trust,
         java_home=java[0] if java else None,
@@ -800,7 +894,7 @@ def _run_once(
             errors="replace",
             bufsize=1,
             creationflags=CREATE_NO_WINDOW,
-            env=build_env(slow=slow),
+            env=build_env(slow=slow, project_dir=root),
         )
     except OSError as exc:
         raise GradleError(f"无法启动 gradlew：{exc}") from exc

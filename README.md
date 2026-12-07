@@ -2,7 +2,7 @@
 
 只写 Minecraft Java 模组的桌面 Agent。它不是“生成一段代码就结束”的聊天框：读工程、改代码、补资源、跑 Gradle、启动开发端、读取游戏状态并做断言，最后把可用的 JAR 交出来。
 
-界面用 PySide6，支持 Fabric、Forge、NeoForge、Architectury。当前版本 `3.8.0`；逐版本改动见 [CHANGELOG.md](CHANGELOG.md)。
+界面用 PySide6，支持 Fabric、Forge、NeoForge、Architectury。当前版本 `3.9.0`；逐版本改动见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 它适合谁
 
@@ -20,7 +20,7 @@
 
 **对话式工作台。** 在对话页描述需求，Agent 读当前工程、按加载器规范改代码和资源。`edit_file` 支持按 `Class.method` 替换方法体，也保留精确的 old/new 替换；覆盖前自动备份。内置技能、Modrinth / GitHub 连接器、自定义 HTTP 接口和知识库，可导入 txt、md、docx、pdf、jar 与代码文件。
 
-**工程与版本。** 1.20.1 的 Forge、Fabric、NeoForge 新建即生成可编译骨架；Architectury 和其他版本按官方模板生成。写代码前先核对 Java 版本、元数据文件名、数据目录、物品定义和映射 API。JDK、Gradle、MDK、`sources.jar` 按需下载，官方源失败自动切镜像。
+**工程与版本。** Fabric、Forge、NeoForge 共 13 条固定版本线新建即生成可编译骨架，坐标、Java 级别、元数据格式与模板一起锁定；Architectury 和矩阵外版本按官方模板生成。写代码前先核对 Java 版本、元数据文件名、数据目录、物品定义和映射 API。JDK、Gradle、MDK、`sources.jar` 按需下载，官方源失败自动切镜像。
 
 **构建、运行与验证。** 直接执行 `gradlew build` 并读取 `build/libs` 里的真实 JAR。Forge 1.20.1 可以启动开发服务端 / 客户端，通过只监听本机的回环探针读取状态、背包、方块、界面和截图，用场景卡片做 `eq / contains / gt / exists` 等断言；Fabric、NeoForge 走 GameTest 和运行日志，不伪造游戏内结果。
 
@@ -32,6 +32,7 @@
 
 ## 近期关键变化
 
+- **3.9.0**：接入全版本固定骨架、离线 API 索引与分片仲裁 `mc_arbitrate`；修复 Forge 模板占位符和 Fabric 镜像依赖。
 - **3.8.0**：修贴图/实体模型与 UV 对齐，生成后默认编译；代码改动没有成功编译时不再允许“完成”；模型编辑器加入旋转、轴心、外扩、镜像和阵列。
 - **3.7.0**：知识库可直接同步启动器学习库里的反编译源码。
 - **3.6.3**：3D 预览自由旋转、正确遮挡、按部件显示。
@@ -57,13 +58,14 @@
 ## 支持范围
 
 - **加载器**：Fabric、Forge、NeoForge、Architectury。新建工程时选择加载器和 Minecraft 版本，助手按选择写代码，不混用不同加载器的 API。
-- **可直接生成的骨架（Minecraft 1.20.1）**：
-  - Forge：ForgeGradle 6.0–6.2、Forge 47.4.28、官方映射、Gradle 8.8。
-  - Fabric：fabric-loom 1.7-SNAPSHOT、Yarn `1.20.1+build.10`、Fabric Loader 0.15.11、Fabric API 0.92.2+1.20.1。
-  - NeoForge：ModDevGradle legacyforge 2.0.91、`net.neoforged:forge:1.20.1-47.1.106`（仍用 Forge 包名与事件总线）。
+- **可直接生成的骨架（固定版本线，共 13 条）**：
+  - Fabric：1.20.1（Java 17）、1.21.11（Java 21）、26.2 / 26.3（Java 25）。
+  - Forge：1.7.10、1.12.2、1.16.5（Java 8）、1.20.1（Java 17）。
+  - NeoForge：1.20.1（Java 17）、1.21.1 / 1.21.11（Java 21）、26.2 / 26.3（Java 25）。
+  - 坐标、映射与模板随版本锁定；请求没有固定模板的完整版本会明确报错，不会静默替换。
   - Architectury：不内置骨架，由助手按官方模板生成 `common` / `fabric` / `neoforge` 多子工程。
 - **其他版本**：只记录工程元数据，构建脚本、映射和依赖版本由助手核对官方模板后生成，工坊不凭空猜测版本号。
-- **Java 17**、Gradle Wrapper **8.8**（内置骨架统一使用）。
+- **Java 8 / 17 / 21 / 25 按版本线选择**，Gradle Wrapper 随模板锁定（4.9–9.5.1）。
 
 ## 功能
 
@@ -73,7 +75,8 @@
 - **回环 HTTP 探针（Forge 1.20.1）**：只监听本机，服务端 `39001`、客户端 `39002`，请求头 `X-Mcdev-Token: mcdev`。支持状态、指令、UI 快照、点击、物品使用、截图、运行日志导出。其他加载器会自动跳过探针安装，并在运行面板提示改用编译与日志验证。
 - **场景卡片与断言（Forge 1.20.1）**：YAML 卡片可写状态、指令、放置/破坏方块、挖矿、合成、配方、战利品、物品、使用、界面点击、截图、日志导出和断言。断言支持 `eq / ne / contains / gt / gte / lt / lte / exists`，失败会带出真实数据和步骤编号。
 - **GameTest**：Fabric 执行 `gradlew runGametest`，Forge / NeoForge 执行 `gradlew runGameTestServer`，解析通过 / 失败汇总，适合纯服务端逻辑。
-- **多加载器工程骨架**：1.20.1 的 Forge / Fabric / NeoForge 新建即生成可编译骨架，包含入口类、元数据、语言与资源目录、Gradle Wrapper；Architectury 和其他版本由助手按官方模板生成，再由编译结果验证。
+- **多加载器工程骨架**：13 条固定版本线新建即生成可编译骨架，包含入口类、元数据、语言与资源目录、Gradle Wrapper；Architectury 和矩阵外版本由助手按官方模板生成，再由编译结果验证。
+- **分片仲裁**：任务跨 3 个以上模块（命令 + 监听器 + 存储 + GUI）时，`mc_arbitrate` 先冻结接口 / DTO / 线程模型 / API 白名单，再生成分片任务书并并行实现；审计、依赖与元数据合并、编译错误定点路由都是确定性步骤，失败任务只回到对应分片。
 - **按加载器写代码**：系统提示和技能会注入当前工程的加载器规范（Fabric 的 `ModInitializer` / Yarn；Forge 的 `DeferredRegister` / `mods.toml`；NeoForge 的 `IEventBus` / `mods.toml`；Architectury 的 `common` + 平台子工程），并禁止把 Forge 写法套到其他加载器。
 - **编译与产物**：编译执行 `gradlew build`，从 `build/libs` 读取真实 JAR；运行面板和「成品」区域都会显示产物。
 - **精确改文件**：优先用 `edit_file` 做单点替换，新建或整体重写才用 `write_file`；覆盖前自动备份。
@@ -275,7 +278,7 @@ python tools/sync_github.py --no-push  # 只提交到本地
 - 探针能读游戏内状态和截图，但只支持 Forge 1.20.1；其他加载器没有游戏内断言，只能以编译结果、运行日志和 GameTest 为准。
 - 探针也不能代替人工判断美术、手感、平衡性。
 - 编译成功不等于游戏内正常；没有场景断言或 GameTest 结果时，助手必须明确写「仅编译通过」。
-- 内置骨架只覆盖 1.20.1 的 Forge / Fabric / NeoForge；Architectury 和其他版本由助手生成，必须用一次真实编译验证依赖和映射版本。
+- 内置骨架覆盖 13 条固定版本线；矩阵外的版本由助手生成，必须用一次真实编译验证依赖和映射版本。
 - Gradle 构建脚本会执行本机代码，只在自己信任的工程里运行。
 - Mixin、自定义网络包、方块实体、世界生成等高风险改动会标注【⚠️人工复核】。
 - 《我的世界》EULA 与 Mojang 映射许可仍然适用；工坊不打包游戏本体，也不分发模型或资源文件的原始素材。

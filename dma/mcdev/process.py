@@ -916,7 +916,9 @@ class LaunchManager:
                     self._log_line(
                         "[mcdev] 隐藏桌面创建失败，退回窗口隐藏兜底"
                     )
-            env = gradle_mod.build_env(slow=init_script is not None)
+            env = gradle_mod.build_env(
+                slow=init_script is not None, project_dir=root
+            )
             try:
                 if desktop_name:
                     # subprocess 不暴露 lpDesktop，隐藏桌面必须自己调 CreateProcess。

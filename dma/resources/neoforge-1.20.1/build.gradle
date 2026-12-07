@@ -74,6 +74,12 @@ repositories {
     // flatDir { dir 'libs' }
 }
 
+// 1.20.1 的 legacyforge 把版本声明放在 legacyForge.enable 里，
+// 这里保留空依赖块只为合并阶段有稳定的锚点。
+dependencies {
+    // [mc:dependencies]
+}
+
 tasks.named('processResources', ProcessResources).configure {
     // expand() 用平台默认编码读写；中文 Windows 默认 GBK，会把 UTF-8 的
     // mods.toml 写成非法字节，游戏加载时解析失败。

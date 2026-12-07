@@ -156,7 +156,7 @@ CENTER_TOOLS = {
     "mod_search", "mod_download", "mod_decompile", "mod_reference",
     "online_assets",
     "dev_docs", "api_lookup", "resource_ensure", "large_mod_plan",
-    "version_facts", "arch_ref", "multiversion_plan",
+    "version_facts", "arch_ref", "multiversion_plan", "mc_arbitrate",
     "launcher_versions", "launcher_downloads", "launcher_vanilla",
     "launcher_launch", "launcher_status", "launcher_learn",
 }
@@ -1674,6 +1674,7 @@ class AgentWorker(QObject):
             or (getattr(self.project.meta, "mc_version", "") if self.project else "")
             or mcdev.templates.MC_VERSION
         ).strip()
+        mc_version = mcdev.templates.canonical_mc_version(loader, mc_version)
         forge_version = str(
             args.get("forge_version") or mcdev.templates.FORGE_VERSION
         ).strip()
@@ -1741,13 +1742,11 @@ class AgentWorker(QObject):
             if loader == "Forge" and mc_version == mcdev.templates.MC_VERSION
             else "该加载器/版本不使用游戏内探针：先 build_project，再用 mcdev_prepare 启动开发端，并查看运行日志 / GameTest。"
         )
-        # Fabric / NeoForge 的公开类名是 <Mod>Mod，文件名必须跟着改；
-        # Forge 1.20.1 的入口类本身就叫 ModMain。
-        entry_file = "ModMain.java"
-        if loader != "Forge":
-            entry_file = (
-                "".join(part.capitalize() for part in mod_id.split("_")) + "Mod.java"
-            )
+        # 1.20.1 工坊模板的 Forge 入口类叫 ModMain；其余版本入口类统一
+        # 是 <Mod>Mod，文件名必须跟着改。
+        entry_file = mcdev.templates.entry_class_name(
+            loader, mc_version, mod_id
+        ) + ".java"
         return (
             f"{loader} 工程已创建。\n"
             f"- 目录：{target}\n"
@@ -2709,9 +2708,22 @@ class AgentWorker(QObject):
             if index is None:
                 return "\n".join(dict.fromkeys(notes)) or "没有可用的 API 索引。"
             hits = apiindex.query(index, query, kind=kind, limit=limit)
+            # sources.jar 只有加载器本体（比如 fabric-loader 没带 Fabric API），
+            # 查 API 类会一条不中；这时用同版本的内置离线索引补一次。
+            if not hits and not apiindex.stats(index).get("bundled"):
+                bundled, bundled_path = apiindex.load_bundled(loader, mc or version)
+                if bundled is not None:
+                    bundled_hits = apiindex.query(bundled, query, kind=kind, limit=limit)
+                    if bundled_hits:
+                        index, hits = bundled, bundled_hits
+                        notes.append(
+                            f"sources.jar 没有命中，改用内置离线索引 {Path(str(bundled_path)).name}。"
+                        )
             info = apiindex.stats(index)
+            origin = "内置离线索引" if info.get("bundled") else "sources.jar"
             lines = [
-                f"API 索引：{info.get('loader') or loader} / {Path(str(info.get('source') or jar)).name}",
+                f"API 索引：{info.get('loader') or loader} / "
+                f"{Path(str(info.get('source') or jar)).name}（{origin}）",
                 f"规模：类 {info['counts'].get('classes', 0)} / 方法 {info['counts'].get('methods', 0)} "
                 f"/ 字段 {info['counts'].get('fields', 0)}",
                 f"查询：{query}（{kind}，命中 {len(hits)} 条）",
@@ -2970,6 +2982,34 @@ class AgentWorker(QObject):
                 version_rows = [str(getattr(meta, "mc_version", "") or "1.21.1")]
             modid = str(args.get("modid") or getattr(meta, "mod_id", "") or "yourmod")
             return multiversion.plan(loader_rows, version_rows, modid=modid)[:MAX_TOOL_RESULT]
+        if name == "mc_arbitrate":
+            from .arbitration import arbitrate, render_result
+
+            payload = dict(args)
+            root_dir = getattr(self.project, "root", None) if self.project is not None else None
+            if not str(payload.get("projectDir") or "").strip():
+                payload["projectDir"] = str(args.get("project_dir") or root_dir or "")
+            meta = getattr(self.project, "meta", None)
+            action = str(payload.get("action") or "").strip().lower()
+            if action == "freeze":
+                if not str(payload.get("platform") or "").strip():
+                    payload["platform"] = str(getattr(meta, "loader", "") or "").strip().lower()
+                if not payload.get("minecraftVersion") and not payload.get("minecraft_version"):
+                    payload["minecraftVersion"] = str(getattr(meta, "mc_version", "") or "")
+            if action == "route" and not payload.get("compileLog") and not payload.get("compile_log"):
+                # 模型通常刚跑过 build，直接把最后一次编译输出喂给路由，
+                # 避免为了拿日志再跑一遍 Gradle。
+                log = ""
+                if self.kernel is not None:
+                    log = str(getattr(self.kernel, "last_build_output", "") or "")
+                if not log:
+                    log = self._load_build_report()
+                payload["compileLog"] = log
+            try:
+                result = arbitrate(payload)
+            except Exception as exc:  # noqa: BLE001 - 参数或契约问题要变成可读提示
+                return f"mc_arbitrate 失败：{exc}"
+            return render_result(result)[:MAX_TOOL_RESULT]
         if name == "dev_docs":
             meta = getattr(self.project, "meta", None)
             action = str(args.get("action") or "lookup").strip().lower()

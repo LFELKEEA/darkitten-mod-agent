@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.9.0 — 2026-12-07
+
+这一版把 minecraft-dev 0.15.1 的工程化能力搬进内核：全版本固定骨架、离线 API 索引、分片仲裁，以及构建链路上的几个硬故障修复。
+
+- **全版本固定骨架**：新增 Fabric 1.20.1 / 1.21.11 / 26.2 / 26.3，Forge 1.7.10 / 1.12.2 / 1.16.5 / 1.20.1，NeoForge 1.20.1 / 1.21.1 / 1.21.11 / 26.2 / 26.3 共 13 条固定版本线；坐标、Java 级别、元数据格式与模板一起锁定，请求没有固定模板的完整版本会直接报错，不会静默换到别的 MC 版本。
+- **离线 API 索引**：按平台 × 版本收录类与成员签名，`api_lookup` 先查本地索引，未命中再查 sources.jar 与 dev_docs；写代码前可以直接核对 `ResourceLocation`、`DeferredRegister` 等入口，减少凭记忆编 API。
+- **分片仲裁 `mc_arbitrate`**：跨 3 个以上模块时冻结契约（接口、DTO、线程模型、事件优先级、API 白名单），生成分片 BRIEF，跑 21 条确定性审计，合并依赖 / 生命周期 / 元数据，并按 javac 报错把修复任务路由回分片；重复 merge 不重复写入，所有权冲突整体中止。协议文件落在 `.mcdev/`。
+- **技能与系统提示**：新增 intake / java-build / sharded-arbitration / major-mods 四个技能；系统提示加入按任务规模选择分片、构建问题先核对版本时代、大型模组附属先查坐标的规则。
+- **模板合并锚点**：五个内置工坊模板补齐 `// [mc:dependencies]`、`// [mc:fields]`、`// [mc:init]`，merge 不再因缺锚点静默跳过；新增模板锚点回归测试。
+- **Forge 1.20.1 骨架修复**：`mods.toml` 引用的 `loader_version_range`、`forge_version_range`、`minecraft_version_range` 在 `replaceProperties` 里补齐，新建工程不再在 `processResources` 阶段失败。
+- **Fabric 依赖修复**：本地 Maven 代理补上 `https://maven.fabricmc.net`，镜像模式不再丢失 `net.fabricmc:intermediary`，Fabric 1.21.11 工程在镜像下也能完成配置。
+- **构建 JDK 选择**：按工程 toolchain 与 wrapper 兼容上限挑 JDK，避免用 Java 25 起老 Gradle，或反过来用旧 JDK 编译新版本。
+- **验证**：真实构建 Fabric 1.21.11、Forge 1.20.1、NeoForge 1.21.1 全部 `BUILD SUCCESSFUL`；分片工程走完 freeze → brief → audit → merge → 幂等 merge → route → status，合并后的 Fabric 工程编译通过；mcdev 相关 175 项测试通过。全量 431 项中 405 项通过，其余 26 项仅因本机未安装 PySide6 / Pillow 无法导入，不是代码失败。
+
 ## 3.8.0 — 2026-11-22
 
 这一版集中修「看起来完成、进游戏却不行」的根因，并把人工自由建模补进模型库。

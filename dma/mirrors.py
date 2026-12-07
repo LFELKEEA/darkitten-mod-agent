@@ -31,6 +31,10 @@ SOURCES: tuple[tuple[str, str], ...] = (
     # Mojang 官方库文件直连通常可用，而且没有 bmclapi 的预签名跳转问题
     # （HEAD 会被 S3 以 403 拒绝）。放在最前面当权威源。
     ("mojanglibs", MOJANG_LIBS),
+    # Fabric 的 intermediary / loader / API 只在自己的 maven 上齐全；国内镜像
+    # 和 Stellar 只有 loom 插件，走代理时缺了这一源，Fabric 工程会在
+    # “Could not find net.fabricmc:intermediary:<mc>” 处直接失败。
+    ("fabric", "https://maven.fabricmc.net"),
     ("bmclapi", "https://bmclapi2.bangbang93.com/maven"),
     ("nyist", "https://mirror4.nyist.edu.cn/bmclapi"),
     ("tencent", "https://mirrors.cloud.tencent.com/nexus/repository/maven-public"),

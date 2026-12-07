@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import zipfile
 import unittest
+from pathlib import Path
 
 from dma import apiindex
 
@@ -87,6 +88,57 @@ class ApiIndexTests(TempDataCase):
         self.assertEqual(stats["loader"], "fabric")
         self.assertIn("fabric-loader-sources.jar", stats["source"])
         self.assertFalse(stats["truncated"])
+
+
+BUNDLED_SAMPLE = """# fabric 1.21.11 API 签名索引
+
+## com.example.api.RubySword
+
+- public static final int MAX_DAMAGE;
+- public int attack(int amount);
+- public com.example.api.RubySword();
+
+TRUNCATED: kept 1/2 classes
+"""
+
+
+class BundledIndexTests(TempDataCase):
+    def test_markdown_members_are_parsed(self) -> None:
+        index = apiindex._parse_bundled_markdown(
+            BUNDLED_SAMPLE, "fabric", Path("1.21.11.md")
+        )
+        item = index["classes"]["com.example.api.RubySword"]
+        names = {method["name"] for method in item["methods"]}
+        self.assertIn("<init>", names)
+        self.assertIn("attack", names)
+        self.assertEqual([field["name"] for field in item["fields"]], ["MAX_DAMAGE"])
+        self.assertEqual(index["counts"]["methods"], 2)
+        self.assertEqual(index["counts"]["fields"], 1)
+        self.assertTrue(index["truncated"])
+        hits = apiindex.query(index, "attack", kind="method")
+        self.assertTrue(hits)
+
+    def test_bundled_versions_exclude_non_version_files(self) -> None:
+        for loader in ("fabric", "forge", "neoforge"):
+            versions = apiindex.bundled_versions(loader)
+            self.assertTrue(versions, loader)
+            self.assertNotIn("NOTICE", versions)
+            self.assertNotIn("COVERAGE", versions)
+            self.assertTrue(all(version[0].isdigit() for version in versions))
+
+    def test_bundled_version_resolves_from_line(self) -> None:
+        self.assertEqual(apiindex.bundled_mc_version("fabric", "1.21"), "1.21.11")
+        self.assertEqual(apiindex.bundled_mc_version("forge", "1.12"), "1.12.2")
+
+    def test_ensure_falls_back_to_bundled_index(self) -> None:
+        index, jar, notes = apiindex.ensure(
+            "fabric", "1.21.11", allow_download=False
+        )
+        self.assertIsNotNone(index)
+        self.assertIsNone(jar)
+        self.assertTrue(index["bundled"])
+        self.assertGreater(index["counts"]["methods"], 0)
+        self.assertTrue(any("内置离线索引" in note for note in notes))
 
 
 if __name__ == "__main__":

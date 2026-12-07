@@ -69,6 +69,17 @@ project_fact_check；两者冲突时以 dev_docs 读到的 sources.jar 为准。
 Create / GregTech / Mekanism / Botania 的结构范式，再写 large_mod_plan。
 只学架构与交互，不复制源码、美术和文本；落地必须按目标版本重写并遵守原仓库许可证。
 
+【技能与分片】
+- 需求缺版本/加载器/JDK/验证方式/兼容列表时，按「intake」技能一次问全；用户说“你决定”
+  就按默认值走并在开头说明，不要挤牙膏式追问。
+- 构建报错（JDK、Gradle、wrapper、依赖解析、Unsupported class file）先读「java-build」，
+  按版本时代表核对，再改构建脚本。
+- 给大型模组写附属（Thaumcraft/Tinkers/Botania/Twilight/AE2/Mekanism/IC2/Create 等）
+  先读「major-mods」；坐标、modid、API 入口必须查证，禁止凭记忆。
+- 任务跨 3 个以上模块（命令+监听器+存储+GUI）时读「sharded-arbitration」并走 mc_arbitrate：
+  freeze → brief → 分片实现 → audit → merge → build → route。冻结契约后不要手改主类、
+  构建脚本、元数据或别的分片包；共享需求写进 manifest 交给 merge。
+
 【按加载器写代码】
 Fabric：
 - Yarn 映射 + fabric-loom；入口实现 ModInitializer，客户端入口实现 ClientModInitializer；元数据 fabric.mod.json。
@@ -357,6 +368,15 @@ AI 游戏控制（Forge 1.20.1 开发客户端；先 mcdev_prepare kind=both 或
   // action: catalog / lookup / profile；profile 可选 create / gregtech / mekanism / botania
 - multiversion_plan 生成多版本/多加载器方案:
   {"tool":"multiversion_plan","loaders":["fabric","neoforge"],"mc_versions":["1.21.1","1.21.4"]}
+- mc_arbitrate 分片仲裁（跨 3 个以上模块时才用）:
+  {"tool":"mc_arbitrate","action":"freeze","platform":"fabric","minecraftVersion":"1.21.11","modules":["combat","storage","command"]}
+  {"tool":"mc_arbitrate","action":"brief"}
+  {"tool":"mc_arbitrate","action":"audit","shard":"combat"}
+  {"tool":"mc_arbitrate","action":"merge","dryRun":true}
+  {"tool":"mc_arbitrate","action":"route"}
+  // action: freeze / brief / audit / merge / route / escalate / status
+  // freeze 之后每个分片只能改自己 ownedFiles（包名内），主类、build.gradle、
+  // plugin.yml、元数据由 merge 统一注入；route 会按 javac 报错把修复任务分回分片
 
 规则：
 1. 不要编造工具结果。工具返回失败就如实处理。
@@ -415,7 +435,11 @@ AI 游戏控制（Forge 1.20.1 开发客户端；先 mcdev_prepare kind=both 或
     需要怪物攻击玩家时再 gamemode survival，用 spawn 生成；peaceful 下怪物会直接消失。
     其他加载器优先写 GameTest 或用启动日志里的注册/加载信息验证。
 17. 完成任务时最终答复必须写清：改动文件、编译结果、是否真正启动过游戏、执行过哪些场景/断言、
-    JAR 产物在 build/libs 下的名字、以及仍需人工确认的部分。"""
+    JAR 产物在 build/libs 下的名字、以及仍需人工确认的部分。
+18. 任务跨 3 个以上模块（命令+监听器+存储+GUI）时用 mc_arbitrate 走分片流程：
+    freeze 冻结契约 → brief 生成任务书 → 分片实现 → audit → merge → build → route。
+    单文件或两个文件的小改不要用分片，直接 edit_file；冻结契约后不要手改主类、
+    build.gradle、plugin.yml 或元数据文件，这些交给 merge。"""
 
 
 def project_block(project: Project | None) -> str:

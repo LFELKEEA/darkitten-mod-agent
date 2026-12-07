@@ -1,4 +1,9 @@
-"""内置工程骨架与探针源码的本地模板（1.20.1 的 Forge / Fabric / NeoForge）。"""
+"""内置工程骨架与探针源码的本地模板。
+
+1.20.1 / 1.21.1 的 Forge / Fabric / NeoForge 使用工坊自己的模板（探针只认
+Forge 1.20.1）；其余版本走 minecraft-dev 0.15.1 的固定模板矩阵
+（``dma/resources/mcdev-templates``，Apache-2.0），坐标与 MC 版本锁死。
+"""
 
 from __future__ import annotations
 
@@ -11,21 +16,62 @@ import time
 from pathlib import Path
 
 from .. import paths
-from . import gradle
+from . import gradle, lines
 
 MC_VERSION = "1.20.1"
 FORGE_VERSION = "47.4.28"
 NEOFORGE_VERSION = "47.1.106"
 PROBE_JAR_NAME = "mcdev-probe-dev.jar"
 
-# 内置骨架覆盖的 MC 版本。Forge 1.20.1 之后被 NeoForge 取代，故 Forge 只有 1.20.1；
-# Fabric / NeoForge 额外提供 1.21.1。其他版本由助手按目标版本生成构建脚本。
-SCAFFOLD_MC_VERSIONS = ("1.20.1", "1.21.1")
+#: 工坊自带模板的 (加载器, MC 版本) → 资源目录。这些组合优先使用工坊模板，
+#: 因为探针、JDK 探测和既有工程行为都建立在它们之上。
+BUILTIN_TEMPLATES = {
+    ("Forge", "1.20.1"): "forge-1.20.1",
+    ("Fabric", "1.20.1"): "fabric-1.20.1",
+    ("Fabric", "1.21.1"): "fabric-1.21.1",
+    ("NeoForge", "1.20.1"): "neoforge-1.20.1",
+    ("NeoForge", "1.21.1"): "neoforge-1.21.1",
+}
+
+#: 工坊模板的 Java 源码级别（上游矩阵里没有 Fabric 1.21.1）。
+BUILTIN_JAVA = {
+    ("Forge", "1.20.1"): 17,
+    ("Fabric", "1.20.1"): 17,
+    ("Fabric", "1.21.1"): 21,
+    ("NeoForge", "1.20.1"): 17,
+    ("NeoForge", "1.21.1"): 21,
+}
+
+
+def java_level_for(loader: str, mc_version: str) -> int:
+    """该加载器/版本的 Java 源码级别；未知组合抛 ValueError。"""
+    version = canonical_mc_version(loader, mc_version)
+    if (loader, version) in BUILTIN_JAVA:
+        return BUILTIN_JAVA[(loader, version)]
+    platform = lines.platform_of(loader)
+    if platform is None:
+        raise ValueError(f"{loader} 不在固定版本矩阵内")
+    return lines.default_java_version(platform, version)
+
+#: 上游固定模板目录名（位于 ``dma/resources/mcdev-templates``）。
+MCDEV_TEMPLATES_DIRNAME = "mcdev-templates"
+
+#: 内置骨架覆盖的 MC 版本：工坊模板优先，其后是上游矩阵的完整版本。
+SCAFFOLD_MC_VERSIONS = tuple(
+    dict.fromkeys(
+        [version for (_, version) in BUILTIN_TEMPLATES]
+        + [
+            entry["default_mc_version"]
+            for entries in lines.PLATFORM_LINES.values()
+            for entry in entries
+        ]
+    )
+)
 SCAFFOLD_LOADERS = ("Forge", "Fabric", "NeoForge")
 
 TEXT_SUFFIXES = {
     ".java", ".gradle", ".properties", ".toml", ".mcmeta", ".json",
-    ".md", ".txt", ".xml", ".yml", ".yaml", ".bat", ".sh",
+    ".info", ".md", ".txt", ".xml", ".yml", ".yaml", ".bat", ".sh",
 }
 
 
@@ -120,11 +166,283 @@ def _copy_template(source: Path, target: Path, values: dict[str, str]) -> None:
             pass
 
 
+def canonical_mc_version(loader: str, mc_version: str = MC_VERSION) -> str:
+    """把版本线请求（如 ``1.20``）规范成模板锁定的完整版本。"""
+    requested = (mc_version or "").strip()
+    if (loader, requested) in BUILTIN_TEMPLATES:
+        return requested
+    platform = lines.platform_of(loader)
+    if platform is None:
+        return requested
+    try:
+        entry = lines.resolve_line(platform, requested)
+    except ValueError:
+        return requested
+    version = str(entry["default_mc_version"])
+    if (loader, version) in BUILTIN_TEMPLATES:
+        return version
+    return version
+
+
 def supports_scaffold(loader: str, mc_version: str = MC_VERSION) -> bool:
-    version = (mc_version or "").strip()
-    if loader == "Forge":
-        return version == MC_VERSION and loader in SCAFFOLD_LOADERS
-    return version in SCAFFOLD_MC_VERSIONS and loader in SCAFFOLD_LOADERS
+    """是否能用固定模板生成该加载器/版本组合。"""
+    if loader not in SCAFFOLD_LOADERS:
+        return False
+    version = canonical_mc_version(loader, mc_version)
+    if (loader, version) in BUILTIN_TEMPLATES:
+        return True
+    platform = lines.platform_of(loader)
+    if platform is None:
+        return False
+    try:
+        lines.resolve_line(platform, version)
+    except ValueError:
+        return False
+    return True
+
+
+def scaffold_versions() -> list[dict]:
+    """可生成骨架的版本清单，供工具/提示词展示。"""
+    rows: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for (loader, version), directory in BUILTIN_TEMPLATES.items():
+        seen.add((loader, version))
+        rows.append(
+            {
+                "loader": loader,
+                "minecraft": version,
+                "java": BUILTIN_JAVA.get((loader, version)),
+                "template": directory,
+                "source": "darkitten",
+            }
+        )
+    for platform, entries in lines.PLATFORM_LINES.items():
+        loader = {"fabric": "Fabric", "forge": "Forge", "neoforge": "NeoForge"}[platform]
+        for entry in entries:
+            key = (loader, str(entry["default_mc_version"]))
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append(
+                {
+                    "loader": loader,
+                    "minecraft": entry["default_mc_version"],
+                    "java": entry["java_version"],
+                    "template": entry["template_dir"],
+                    "source": "minecraft-dev",
+                }
+            )
+    return rows
+
+
+def _mcdev_templates_dir() -> Path:
+    return resources_dir() / MCDEV_TEMPLATES_DIRNAME
+
+
+_PLACEHOLDER_RE = re.compile(r"\{\{([A-Za-z0-9_]+)\}\}")
+
+
+def _render_pinned(text: str, values: dict[str, str], *, where: str) -> str:
+    """严格渲染：留下未知占位符直接报错，避免生成半成品工程。"""
+
+    def replace(match: re.Match[str]) -> str:
+        key = match.group(1)
+        if key not in values:
+            raise ValueError(f"模板 {where} 使用了未知占位符 {{{{{key}}}}}")
+        return str(values[key])
+
+    rendered = _PLACEHOLDER_RE.sub(replace, text)
+    leftover = _PLACEHOLDER_RE.search(rendered)
+    if leftover:
+        raise ValueError(f"模板 {where} 渲染后仍残留 {leftover.group(0)}")
+    return rendered
+
+
+def _pinned_values(
+    *,
+    mod_id: str,
+    mod_name: str,
+    package: str,
+    mc_version: str,
+    java_version: int,
+    mod_version: str,
+    coords: dict[str, str],
+) -> dict[str, str]:
+    package = (package or f"com.example.{mod_id}").strip()
+    main_class = "".join(
+        part[:1].upper() + part[1:]
+        for part in re.split(r"[^A-Za-z0-9]+", mod_id)
+        if part
+    ) + "Mod"
+    values = {
+        "name": mod_id,
+        "pkg": package,
+        "pkgPath": package.replace(".", "/"),
+        "MainClass": main_class,
+        "mcVersion": mc_version,
+        "javaVersion": str(int(java_version)),
+        "modVersion": mod_version,
+        "modName": mod_name or mod_id,
+    }
+    values.update({key: str(value) for key, value in coords.items()})
+    return values
+
+
+def _postprocess_pinned(
+    target: Path,
+    *,
+    mod_id: str,
+    mod_name: str,
+    mod_version: str,
+) -> None:
+    """把上游模板里写死的 0.1.0 与展示名改成工程实际值。"""
+    display = (mod_name or mod_id).strip()
+    version = (mod_version or "0.1.0").strip()
+
+    def rewrite(path: Path, pairs: tuple[tuple[str, str], ...]) -> None:
+        if not path.is_file():
+            return
+        text = path.read_text(encoding="utf-8", errors="replace")
+        original = text
+        for old, new in pairs:
+            if old and new and old != new:
+                text = text.replace(old, new)
+        if text != original:
+            path.write_text(text, encoding="utf-8", newline="\n")
+
+    props = target / "gradle.properties"
+    rewrite(
+        props,
+        (
+            ("version=0.1.0", f"version={version}"),
+            ("mod_version=0.1.0", f"mod_version={version}"),
+            (f"mod_name={mod_id}", f"mod_name={display}"),
+            (f"mod_description={mod_id} ", f"mod_description={display} "),
+        ),
+    )
+    rewrite(
+        target / "build.gradle",
+        (('version = "0.1.0"', f'version = "{version}"'),),
+    )
+    rewrite(
+        target / "src" / "main" / "resources" / "fabric.mod.json",
+        (
+            (f'"name": "{mod_id}"', f'"name": "{display}"'),
+            (f'"{mod_id} Fabric mod"', f'"{display} Fabric mod"'),
+        ),
+    )
+    rewrite(
+        target / "src" / "main" / "resources" / "mcmod.info",
+        (
+            (f'"name": "{mod_id}"', f'"name": "{display}"'),
+            (f'"{mod_id} Forge mod', f'"{display} Forge mod'),
+        ),
+    )
+    for entry in (
+        target / "src" / "main" / "resources" / "META-INF" / "mods.toml",
+        target / "src" / "main" / "resources" / "META-INF" / "neoforge.mods.toml",
+    ):
+        rewrite(entry, ((f'mod_name="{mod_id}"', f'mod_name="{display}"'),))
+
+
+def create_pinned_project(
+    platform: str,
+    root: str | Path,
+    *,
+    mod_id: str,
+    mod_name: str,
+    package: str = "",
+    mc_version: str,
+    java_version: int | None = None,
+    mod_version: str = "1.0.0",
+) -> Path:
+    """按 minecraft-dev 的固定矩阵生成一个模组工程。
+
+    与上游 ``scaffoldProject`` 等价：固定模板目录 → 严格渲染占位符 →
+    模板自带 wrapper 优先、公共 wrapper 兜底 → 写入目标目录。
+    """
+    entry = lines.resolve_line(platform, mc_version)
+    actual_version = str(entry["default_mc_version"])
+    level = lines.validate_java_version(
+        int(java_version if java_version is not None else entry["java_version"])
+    )
+    templates_root = _mcdev_templates_dir()
+    source = templates_root / str(entry["template_dir"])
+    if not source.is_dir():
+        raise FileNotFoundError(f"固定模板缺失：{source}")
+    target = Path(str(root)).expanduser()
+    values = _pinned_values(
+        mod_id=mod_id,
+        mod_name=mod_name,
+        package=package,
+        mc_version=actual_version,
+        java_version=level,
+        mod_version=mod_version,
+        coords=dict(entry.get("coords") or {}),
+    )
+
+    written: set[str] = set()
+    for item in sorted(source.rglob("*")):
+        if item.is_dir():
+            continue
+        relative = item.relative_to(source).as_posix()
+        relative = _render_pinned(relative, values, where=str(item))
+        is_text = item.suffix.lower() in TEXT_SUFFIXES or item.name in {
+            "gradlew",
+            "LICENSE",
+        }
+        dest = target / relative
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if is_text:
+            text = item.read_text(encoding="utf-8", errors="replace")
+            rendered = _render_pinned(text, values, where=str(item))
+            dest.write_text(rendered, encoding="utf-8", newline="\n")
+        else:
+            shutil.copy2(item, dest)
+        written.add(relative)
+
+    wrapper = templates_root / "common" / "wrapper"
+    if wrapper.is_dir():
+        for item in sorted(wrapper.rglob("*")):
+            if item.is_dir():
+                continue
+            relative = item.relative_to(wrapper).as_posix()
+            if relative in written:
+                continue
+            dest = target / relative
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if item.suffix.lower() in TEXT_SUFFIXES or item.name == "gradlew":
+                dest.write_text(
+                    item.read_text(encoding="utf-8", errors="replace"),
+                    encoding="utf-8",
+                    newline="\n",
+                )
+            else:
+                shutil.copy2(item, dest)
+            written.add(relative)
+
+    gradlew = target / "gradlew"
+    if gradlew.is_file():
+        try:
+            gradlew.chmod(gradlew.stat().st_mode | 0o111)
+        except OSError:
+            pass
+    _postprocess_pinned(
+        target, mod_id=mod_id, mod_name=mod_name, mod_version=mod_version
+    )
+    return target
+
+
+def entry_class_name(loader: str, mc_version: str, mod_id: str) -> str:
+    """生成骨架的入口类名；Forge 1.20.1 工坊模板沿用 ``ModMain``。"""
+    version = canonical_mc_version(loader, mc_version)
+    if (loader, version) == ("Forge", MC_VERSION):
+        return "ModMain"
+    return "".join(
+        part[:1].upper() + part[1:]
+        for part in re.split(r"[^A-Za-z0-9]+", mod_id)
+        if part
+    ) + "Mod"
 
 
 def restore_incompatible_scaffold(root: str | Path, *, log=None) -> str:
@@ -284,11 +602,25 @@ def create_forge_project(
     mc_version: str = MC_VERSION,
     forge_version: str = FORGE_VERSION,
     mod_version: str = "1.0.0",
+    java_version: int | None = None,
 ) -> Path:
-    """把内置 Forge 骨架复制到目标目录，并替换 mod 信息。"""
-    if (mc_version or "").strip() != MC_VERSION:
-        raise ValueError(
-            f"内置 Forge 骨架只覆盖 {MC_VERSION}；{mc_version} 请先核对官方模板再生成构建脚本。"
+    """生成 Forge 骨架：1.20.1 用工坊模板，其余固定版本用上游矩阵。"""
+    version = canonical_mc_version("Forge", mc_version)
+    if version != MC_VERSION:
+        if not supports_scaffold("Forge", version):
+            supported = "、".join(lines.supported_versions("forge"))
+            raise ValueError(
+                f"Forge 没有锁定 {mc_version} 的模板；支持的版本：{supported}"
+            )
+        return create_pinned_project(
+            "forge",
+            root,
+            mod_id=mod_id,
+            mod_name=mod_name,
+            package=package,
+            mc_version=version,
+            java_version=java_version,
+            mod_version=mod_version,
         )
     target = Path(str(root)).expanduser()
     source = resources_dir() / "forge-1.20.1"
@@ -298,7 +630,7 @@ def create_forge_project(
         mod_id=mod_id,
         mod_name=mod_name,
         package=package,
-        mc_version=mc_version,
+        mc_version=version,
         mod_version=mod_version,
     )
     values["forge_version"] = forge_version
@@ -314,23 +646,33 @@ def create_fabric_project(
     package: str = "",
     mc_version: str = MC_VERSION,
     mod_version: str = "1.0.0",
+    java_version: int | None = None,
 ) -> Path:
-    """生成 Fabric 骨架：fabric-loom + Yarn + ModInitializer。"""
-    version = (mc_version or "").strip()
-    if version not in SCAFFOLD_MC_VERSIONS:
-        raise ValueError(
-            f"内置 Fabric 骨架只覆盖 {', '.join(SCAFFOLD_MC_VERSIONS)}；"
-            f"{mc_version} 请先核对 Yarn / Loom 版本再生成。"
-        )
+    """生成 Fabric 骨架：1.20.1/1.21.1 用工坊模板，其余用上游固定矩阵。"""
+    version = canonical_mc_version("Fabric", mc_version)
     target = Path(str(root)).expanduser()
     source = resources_dir() / f"fabric-{version}"
-    if not source.is_dir():
-        raise FileNotFoundError(f"内置 Fabric 模板缺失：{source}")
+    if version not in {value for (loader, value) in BUILTIN_TEMPLATES if loader == "Fabric"} or not source.is_dir():
+        if not supports_scaffold("Fabric", version):
+            supported = "、".join(lines.supported_versions("fabric"))
+            raise ValueError(
+                f"Fabric 没有锁定 {mc_version} 的模板；支持的版本：{supported}"
+            )
+        return create_pinned_project(
+            "fabric",
+            root,
+            mod_id=mod_id,
+            mod_name=mod_name,
+            package=package,
+            mc_version=version,
+            java_version=java_version,
+            mod_version=mod_version,
+        )
     values = _values(
         mod_id=mod_id,
         mod_name=mod_name,
         package=package,
-        mc_version=mc_version,
+        mc_version=version,
         mod_version=mod_version,
     )
     _copy_template(source, target, values)
@@ -346,23 +688,33 @@ def create_neoforge_project(
     mc_version: str = MC_VERSION,
     neo_version: str = NEOFORGE_VERSION,
     mod_version: str = "1.0.0",
+    java_version: int | None = None,
 ) -> Path:
-    """生成 NeoForge 骨架：NeoGradle + mods.toml + DeferredRegister 入口。"""
-    version = (mc_version or "").strip()
-    if version not in SCAFFOLD_MC_VERSIONS:
-        raise ValueError(
-            f"内置 NeoForge 骨架只覆盖 {', '.join(SCAFFOLD_MC_VERSIONS)}；"
-            f"{mc_version} 请先核对 NeoGradle / NeoForge 版本再生成。"
-        )
+    """生成 NeoForge 骨架：1.20.1/1.21.1 用工坊模板，其余用上游固定矩阵。"""
+    version = canonical_mc_version("NeoForge", mc_version)
     target = Path(str(root)).expanduser()
     source = resources_dir() / f"neoforge-{version}"
-    if not source.is_dir():
-        raise FileNotFoundError(f"内置 NeoForge 模板缺失：{source}")
+    if version not in {value for (loader, value) in BUILTIN_TEMPLATES if loader == "NeoForge"} or not source.is_dir():
+        if not supports_scaffold("NeoForge", version):
+            supported = "、".join(lines.supported_versions("neoforge"))
+            raise ValueError(
+                f"NeoForge 没有锁定 {mc_version} 的模板；支持的版本：{supported}"
+            )
+        return create_pinned_project(
+            "neoforge",
+            root,
+            mod_id=mod_id,
+            mod_name=mod_name,
+            package=package,
+            mc_version=version,
+            java_version=java_version,
+            mod_version=mod_version,
+        )
     values = _values(
         mod_id=mod_id,
         mod_name=mod_name,
         package=package,
-        mc_version=mc_version,
+        mc_version=version,
         mod_version=mod_version,
     )
     values["neo_version"] = neo_version
