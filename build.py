@@ -154,7 +154,7 @@ def write_manifest(archive: Path) -> Path:
         "released": date.today().isoformat(),
         "kind": "online",
         "policy": "online-first",
-        "download_url": SITE_URL + archive.name,
+        "download_url": SITE_URL + "downloads/" + archive.name,
         "page_url": SITE_URL,
         "bootstrap_url": SITE_URL + "mod_agent_bootstrap.json",
         "sha256": sha256(archive),
