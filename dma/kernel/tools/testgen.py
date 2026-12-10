@@ -40,8 +40,7 @@ def unit_test_source(spec: ModSpec, feature: Feature, *, package: str | None = N
     lines = [
         f"package {package};",
         "",
-        "import static org.junit.jupiter.api.Assertions.assertNotNull;",
-        "import static org.junit.jupiter.api.Assertions.assertTrue;",
+        "import static org.junit.jupiter.api.Assertions.fail;",
         "",
         "import org.junit.jupiter.api.Test;",
         "",
@@ -50,7 +49,7 @@ def unit_test_source(spec: ModSpec, feature: Feature, *, package: str | None = N
         "    @Test",
         "    void featureIsWired() {",
         f"        // {feature.title}: {feature.description[:80]}",
-        "        assertTrue(true, \"占位断言：替换为真实行为断言\");",
+        "        fail(\"TODO: replace scaffold with an assertion against the real feature behavior\");",
         "    }",
     ]
     for index, test in enumerate(_tests_for(feature)[:6], 1):
@@ -58,7 +57,7 @@ def unit_test_source(spec: ModSpec, feature: Feature, *, package: str | None = N
             "",
             "    @Test",
             f"    void case{index:02d}_{_method_name(test)}() throws Exception {{",
-            "        assertNotNull(this, \"待实现：构造被测对象并断言结果\");",
+            "        fail(\"TODO: implement this behavior assertion before treating the test as evidence\");",
             "    }",
         ])
     lines.append("}")
@@ -90,27 +89,194 @@ def _game_test_imports(loader: str) -> list[str]:
     ]
 
 
-def game_test_source(spec: ModSpec, feature: Feature, *, package: str | None = None) -> str:
+def _registry_probe(feature_id: str, modid: str, loader: str,
+                    expected_ids: Iterable[str] = ()) -> list[str] | None:
+    """Build executable registry assertions; exact IDs are preferred to namespace smoke checks."""
+    category = (feature_id or "").strip().lower()
+    probes = {
+        "item": ("Item", "ITEM", "物品"),
+        "block": ("Block", "BLOCK", "方块"),
+        "entity": ("EntityType<?> ", "ENTITY_TYPE", "实体"),
+    }
+    probe = probes.get(category)
+    if not probe:
+        return None
+    value_type, registry, label = probe
+    ids = list(dict.fromkeys(str(value) for value in expected_ids if value))
+    rows = ["        int registered = 0;"]
+    if loader == "fabric":
+        rows += [
+            f"        for ({value_type} value : Registries.{registry}) {{",
+            f"            var key = Registries.{registry}.getId(value);",
+            "            if (key != null && MOD_ID.equals(key.getNamespace())) registered++;",
+            "        }",
+        ]
+    else:
+        rows += [
+            f"        for ({value_type} value : BuiltInRegistries.{registry}) {{",
+            f"            var key = BuiltInRegistries.{registry}.getKey(value);",
+            "            if (key != null && MOD_ID.equals(key.getNamespace())) registered++;",
+            "        }",
+        ]
+    if ids:
+        for index, resource_id in enumerate(ids, 1):
+            rows += [
+                f"        boolean expected{index} = false;",
+                f"        for ({value_type} value : " + (f"Registries.{registry}" if loader == "fabric" else f"BuiltInRegistries.{registry}") + ") {",
+                f"            var key = " + (f"Registries.{registry}.getId(value);" if loader == "fabric" else f"BuiltInRegistries.{registry}.getKey(value);") ,
+                f'            if (key != null && key.toString().equals("{modid}:{resource_id}")) expected{index} = true;',
+                "        }",
+                f'        helper.assertTrue(expected{index}, "缺少注册项 {modid}:{resource_id}");',
+            ]
+        rows.append("        helper.succeed();" if loader != "fabric" else "        helper.complete();")
+    else:
+        rows += [
+            f'        helper.assertTrue(registered > 0, "{label}注册表中没有 {modid} 的条目");',
+            "        helper.succeed();" if loader != "fabric" else "        helper.complete();",
+        ]
+    return rows
+
+
+def _discover_registry_ids(root: Path, feature_id: str) -> list[str]:
+    """Extract literal registry IDs from generated Java registration code."""
+    category = (feature_id or "").strip().lower()
+    if category not in {"item", "block", "entity"}:
+        return []
+    root = Path(root)
+    src = root / "src" / "main" / "java"
+    if not src.exists():
+        return []
+    field = {"item": "ITEMS", "block": "BLOCKS", "entity": "ENTITIES"}[category]
+    found: list[str] = []
+    for path in src.rglob("*.java"):
+        try:
+            source = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        source = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.S)
+        found.extend(re.findall(rf"\b{field}\.register\s*\(\s*\"([a-z0-9_.-]+)\"", source))
+        # Fabric's direct Registry.register(Registries.X, new Identifier(..., "path"), ...).
+        registry = {"item": "ITEM", "block": "BLOCK", "entity": "ENTITY_TYPE"}[category]
+        pattern = rf"Registry\.register\s*\(\s*Registries\.{registry}\s*,[\s\S]{{0,320}}?(?:new Identifier|Identifier\.of)\s*\([^,]+,\s*\"([a-z0-9_.-]+)\""
+        found.extend(re.findall(pattern, source))
+    return list(dict.fromkeys(found))
+
+
+def _register_fabric_gametest_entrypoints(root: Path, package: str, feature_ids: Iterable[str]) -> Path | None:
+    """Register generated Fabric GameTest classes in fabric.mod.json."""
+    metadata = Path(root) / "src" / "main" / "resources" / "fabric.mod.json"
+    if not metadata.is_file():
+        return None
+    data = json.loads(metadata.read_text(encoding="utf-8"))
+    entrypoints = data.setdefault("entrypoints", {})
+    tests = entrypoints.setdefault("fabric-gametest", [])
+    if not isinstance(tests, list):
+        raise ValueError("fabric.mod.json entrypoints.fabric-gametest must be an array")
+    for feature_id in feature_ids:
+        class_name = f"{package}.{_class_name(feature_id)}GameTest"
+        if class_name not in tests:
+            tests.append(class_name)
+    metadata.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return metadata
+
+
+def _ensure_fabric_gametest_run(root: Path) -> Path | None:
+    """Configure the Fabric Loom gametest server run so `runGametest` exists and is enabled."""
+    gradle = Path(root) / "build.gradle"
+    if not gradle.is_file():
+        return None
+    source = gradle.read_text(encoding="utf-8", errors="replace")
+    if re.search(r"\bgametest\s*\{", source) and "fabric-api.gametest" in source:
+        return gradle
+    addition = "\n\nloom {\n    runs {\n        gametest {\n            server()\n            name \"Game Test\"\n            vmArg \"-Dfabric-api.gametest\"\n            runDir \"build/gametest\"\n        }\n    }\n}\n"
+    gradle.write_text(source.rstrip() + addition, encoding="utf-8")
+    return gradle
+
+
+def _ensure_junit(root: Path) -> Path | None:
+    """Make generated JUnit 5 tests compile under the shipped Gradle templates."""
+    root = Path(root)
+    groovy = root / "build.gradle"
+    kotlin = root / "build.gradle.kts"
+    target = groovy if groovy.is_file() else kotlin if kotlin.is_file() else None
+    if target is None:
+        return None
+    source = target.read_text(encoding="utf-8", errors="replace")
+    additions: list[str] = []
+    if "org.junit.jupiter" not in source:
+        if target.suffix == ".kts":
+            additions.append('dependencies { testImplementation("org.junit.jupiter:junit-jupiter:5.10.2") }')
+        else:
+            additions.append("dependencies { testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2' }")
+    if "useJUnitPlatform()" not in source:
+        if target.suffix == ".kts":
+            additions.append("tasks.withType<Test>().configureEach { useJUnitPlatform() }")
+        else:
+            additions.append("tasks.withType(Test).configureEach { useJUnitPlatform() }")
+    if additions:
+        target.write_text(source.rstrip() + "\n\n" + "\n\n".join(additions) + "\n", encoding="utf-8")
+    return target
+
+
+def game_test_source(spec: ModSpec, feature: Feature, *, package: str | None = None,
+                    registry_ids: Iterable[str] = ()) -> str:
     package = package or spec.package
     class_name = _class_name(feature.id)
     loader = _game_test_loader(spec)
-    lines = [
-        f"package {package};",
-        "",
-        "import net.minecraft.gametest.framework.GameTest;",
-        "import net.minecraft.gametest.framework.GameTestHelper;",
-        *_game_test_imports(loader),
-        "",
-        "public class " + class_name + "GameTest" + (" implements FabricGameTest" if loader == "fabric" else "") + " {",
-        "",
-        "    @GameTest(template = \"minecraft:empty\")",
-        "    public void scenario(GameTestHelper helper) {",
-        "        // 前置清理：确保方块/实体不残留",
-        f"        // {feature.title}: 失败时用 helper.fail(...) 输出具体坐标",
-        "        helper.succeed();",
-        "    }",
-    ]
+    modid = re.sub(r"[^a-z0-9_.-]", "", str(spec.modid or "darkitten_mod").lower()) or "darkitten_mod"
+    if loader == "fabric":
+        imports = [
+            "import net.minecraft.test.GameTest;",
+            "import net.minecraft.test.TestContext;",
+            "import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;",
+        ]
+    else:
+        imports = [
+            "import net.minecraft.gametest.framework.GameTest;",
+            "import net.minecraft.gametest.framework.GameTestHelper;",
+        ]
+    probe = _registry_probe(feature.id, modid, loader, registry_ids)
+    if probe:
+        if loader == "fabric":
+            imports += [
+                "import net.minecraft.registry.Registries;",
+                "import net.minecraft.item.Item;" if feature.id == "item" else
+                "import net.minecraft.block.Block;" if feature.id == "block" else
+                "import net.minecraft.entity.EntityType;",
+            ]
+        else:
+            imports += [
+                "import net.minecraft.core.registries.BuiltInRegistries;",
+                "import net.minecraft.world.item.Item;" if feature.id == "item" else
+                "import net.minecraft.world.level.block.Block;" if feature.id == "block" else
+                "import net.minecraft.world.entity.EntityType;",
+            ]
     if loader != "fabric":
+        imports += _game_test_imports(loader)
+    helper_type = "TestContext" if loader == "fabric" else "GameTestHelper"
+    annotation = '@GameTest(templateName = FabricGameTest.EMPTY_STRUCTURE)' if loader == "fabric" else '@GameTest(template = "minecraft:empty")'
+    lines = [f"package {package};", "", *imports, "",
+             f"public class {class_name}GameTest" + (" implements FabricGameTest" if loader == "fabric" else "") + " {",
+             f'    private static final String MOD_ID = "{modid}";', "",
+             f"    {annotation}",
+             f"    public void scenario({helper_type} helper) {{"]
+    if probe:
+        lines += [f"        // {feature.title}: verify that the feature registers real content.", *probe]
+    else:
+        lines += [
+            f"        // {feature.title}: this category needs a behavior-specific assertion.",
+            "        // Do not replace this with helper.succeed(); inspect the implementation",
+            "        // and assert its observable in-world behavior before release.",
+            f'        helper.fail("TODO: add behavior-specific GameTest for feature {feature.id}");',
+        ]
+    lines.append("    }")
+    if loader != "fabric":
+        if loader == "forge":
+            annotation = f'@net.minecraftforge.fml.common.Mod.EventBusSubscriber(modid = "{modid}", bus = net.minecraftforge.fml.common.Mod.EventBusSubscriber.Bus.MOD)'
+        else:
+            annotation = f'@net.neoforged.fml.common.EventBusSubscriber(modid = "{modid}", bus = net.neoforged.fml.common.EventBusSubscriber.Bus.MOD)'
+        class_index = next(i for i, line in enumerate(lines) if line.startswith("public class "))
+        lines.insert(class_index, annotation)
         lines += [
             "",
             "    @SubscribeEvent",
@@ -167,6 +333,7 @@ def write_suite(
 ) -> list[Path]:
     root = Path(root)
     package = package or spec.package
+    features = list(features) if features is not None else None
     folder = Path(*package.split("."))
     written: list[Path] = []
     for suite in plan(spec, features=features):
@@ -175,17 +342,64 @@ def write_suite(
             continue
         unit_path = root / "src/test/java" / folder / f"{_class_name(feature.id)}Test.java"
         unit_path.parent.mkdir(parents=True, exist_ok=True)
-        unit_path.write_text(unit_test_source(spec, feature, package=package), encoding="utf-8")
-        written.append(unit_path)
+        if not unit_path.exists():
+            unit_path.write_text(unit_test_source(spec, feature, package=package), encoding="utf-8")
+            written.append(unit_path)
         if game_test:
-            game_path = root / "src/gametest/java" / folder / f"{_class_name(feature.id)}GameTest.java"
+            # GameTests must live in the loader's main source set. A detached
+            # src/gametest/java tree is not compiled by the shipped templates.
+            game_path = root / "src/main/java" / folder / f"{_class_name(feature.id)}GameTest.java"
             game_path.parent.mkdir(parents=True, exist_ok=True)
-            game_path.write_text(game_test_source(spec, feature, package=package), encoding="utf-8")
-            written.append(game_path)
+            registry_ids = _discover_registry_ids(root, feature.id)
+            if not game_path.exists():
+                game_path.write_text(game_test_source(spec, feature, package=package,
+                                                      registry_ids=registry_ids), encoding="utf-8")
+                written.append(game_path)
         scenario_path = root / "scenarios" / f"{feature.id}.md"
         scenario_path.parent.mkdir(parents=True, exist_ok=True)
         scenario_path.write_text(scenario_card(spec, feature), encoding="utf-8")
         written.append(scenario_path)
+    selected_features = [suite.feature_id for suite in plan(spec, features=features)]
+    if _game_test_loader(spec) == "fabric" and game_test and selected_features:
+        metadata = _register_fabric_gametest_entrypoints(root, package, selected_features)
+        if metadata is not None:
+            written.append(metadata)
+        fabric_gradle = _ensure_fabric_gametest_run(root)
+        if fabric_gradle is not None:
+            written.append(fabric_gradle)
+    junit_build = _ensure_junit(root)
+    if junit_build is not None:
+        written.append(junit_build)
+    manifest_path = root / ".mcmod" / "testgen-manifest.json"
+    try:
+        previous = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
+    except (OSError, ValueError):
+        previous = {}
+    manifest_features = {
+        str(row.get("id")): row
+        for row in previous.get("features", [])
+        if isinstance(row, dict) and row.get("id")
+    }
+    for suite in plan(spec, features=features):
+        manifest_features[suite.feature_id] = {
+            "id": suite.feature_id,
+            "title": suite.title,
+            "game_test": bool(game_test),
+            "coverage": ("exact_registry_ids" if _discover_registry_ids(root, suite.feature_id) else "registry_namespace_presence") if suite.feature_id in {"item", "block", "entity"} else "behavior_assertion_required",
+            "expected_registry_ids": _discover_registry_ids(root, suite.feature_id),
+            "release_ready": bool(game_test and suite.feature_id in {"item", "block", "entity"}),
+            "test_file": f"src/main/java/{folder.as_posix()}/{_class_name(suite.feature_id)}GameTest.java" if game_test else None,
+        }
+    manifest = {
+        "schema": "dma-testgen/1",
+        "modid": spec.modid,
+        "loader": spec.loader,
+        "mc": spec.mc,
+        "features": list(manifest_features.values()),
+    }
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    written.append(manifest_path)
     return written
 
 
@@ -217,7 +431,8 @@ def _tests_for(feature: Feature) -> list[str]:
 
 def _class_name(feature_id: str) -> str:
     parts = re.split(r"[^A-Za-z0-9]+", feature_id)
-    return "".join(part[:1].upper() + part[1:] for part in parts if part) or "Feature"
+    result = "".join(part[:1].upper() + part[1:] for part in parts if part) or "Feature"
+    return "Feature" + result if result[0].isdigit() else result
 
 
 def _method_name(text: str) -> str:

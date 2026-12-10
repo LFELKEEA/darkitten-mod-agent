@@ -255,6 +255,12 @@ TOOL_PROTOCOL = """【工程工具协议】
 - game_window 显示/隐藏客户端窗口: {"tool":"game_window","action":"status"}
 - 需要真实客户端画面时再 mcdev_prepare kind=both，然后：
 - game_playtest 一键真实跑图验证: {"tool":"game_playtest","seconds":2}
+  // 该测试默认只验证原版玩家控制链路；验证自定义实体时必须传 entity_id="你的modid:entity_id"，不能用原版僵尸替代
+- testgen 必须在功能注册代码完成后运行：物品/方块/实体会优先从注册代码提取精确 ID 并生成注册断言；测试类放入实际编译的 src/main/java 源集。Fabric 还会自动登记 fabric-gametest entrypoint 并配置 Loom GameTest run。
+- testgen 对网络、GUI、维度、命令、配置、数据等不能从规格安全推断行为的功能会生成显式 TODO 失败测试。必须阅读实际实现，把 TODO 改成可观察的行为断言；禁止删除测试、改成恒真断言或直接调用 succeed/complete 伪造通过。
+- JUnit 测试依赖由 testgen 加入 Gradle；生成的 JUnit TODO 必须替换成真实断言，否则 Gradle test/build 应当失败。
+- studio_package、CLI package 和最终 run 流水线都有独立 GameTest 发布门禁；只有显式 `--allow-unverified` 才能在“完全缺少测试”时允许未验证打包，TODO、恒真断言和缺失断言不能被该开关绕过。
+- 运行时验收失败时：先读取报告中的 diagnostics、首个异常和日志路径，定位 Mod 自身责任代码；修改后必须重新 studio_build，再重新 studio_verify。禁止沿用修改前的 PASS 证据；缺少 GameTest 必须标记“未验证”，不能声称功能通过。
   // 自动切创造、转头、前进/跳跃、放置并挖掉方块、召唤并攻击生物、使用物品、开背包、截图，
   // 返回每一步的位置/方块/实体/血量证据。完成前必须跑一次；ok=false 就按失败项继续修。
 - mcdev_goto 走到坐标（自动转向/卡住跳）: {"tool":"mcdev_goto","x":120,"z":-35}

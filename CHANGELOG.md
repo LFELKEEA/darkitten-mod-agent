@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.9.2 — 2026-12-10
+
+这一版把「没有 GameTest 也算通过」的假阳性堵死：运行时验收默认 fail closed，占位测试、恒真断言和缺失断言都不能再换来绿色结果。
+
+- **GameTest 缺失不再算通过**：工程没有可执行 GameTest 时返回 `ok=false`、`skipped=true`、`unverified=true` 和 `GAMETEST_MISSING`；CLI `verify` / `run` 与 `studio_verify` 默认阻断交付，`--allow-unverified` 只放行“完全缺少测试”这一种情况，且报告仍标记未验证。
+- **GameTest 质量门禁**：启动游戏前先做静态检查，按 `.mcmod/testgen-manifest.json` 校验每个 feature 的测试文件、`@GameTest` 注解、TODO 占位、缺失断言、恒真/自证断言；JUnit 测试同样检查。注释里的 `@GameTest` 不再被当成可执行测试。
+- **testgen 升级**：测试写入实际编译的 `src/main/java`；Fabric 使用 Yarn 映射的 `GameTest` / `TestContext`、`fabric-gametest` entrypoint 与 Loom GameTest run，Forge / NeoForge 通过 `RegisterGameTestsEvent` 注册；item / block / entity 从注册代码提取精确 ID 并断言，其它无法安全推断行为的功能生成显式 TODO 失败测试；自动补 JUnit 5 依赖与 `useJUnitPlatform()`，重复运行不覆盖已有测试，清单累积 feature。
+- **运行时诊断**：`verify-server` / `verify-gametest` / `verify-client` 输出结构化 `diagnostics`（`MIXIN_FAILURE`、`MISSING_CLASS`、`MISSING_METHOD`、`RESOURCE_FAILURE` 等）和修复建议；失败摘要附日志尾部。`studio_verify` 同时跑 GameTest 与服务端冒烟并写 `.mcmod/verify-acceptance.json`，`studio_package` 与 CLI `package` 增加发布前 GameTest 门禁。
+- **game_playtest 支持指定实体**：新增 `entity_id` 参数并校验 `namespace:path`；指定 Mod 实体后不再回退原版僵尸，实体不存在时如实报失败，未指定时明确标注为原版控制链路冒烟。
+- **提示词同步**：要求 testgen 在注册代码完成后运行、TODO 必须改成真实断言、运行时失败先读 diagnostics 与首个异常、修复后重新 build + verify，禁止沿用旧 PASS 证据。
+- **验证**：`python -m compileall -q dma tests` 通过；`tests/test_runtime_acceptance_hardening.py` 31 项通过；运行时验收 + 工作流 + 内核 + Gameplay 目标测试 106 项通过；全量 694 项测试通过（159 秒）。未在本机启动 Minecraft 执行真实 GameTest。
+
 ## 3.9.1 — 2026-12-10
 
 这一版修「改完源码还能拿旧结果交差」和「Agent 自己替用户点确认」这两类可靠性问题，验收链不再接受过期证据。

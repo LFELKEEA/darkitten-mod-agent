@@ -18,7 +18,7 @@ from .studio_engine import scaffold as scaffold_mod
 from .studio_engine import spec as spec_mod
 from .studio_engine import verify as verify_mod
 from .studio_engine import versions as versions_mod
-from .studio_engine.util import McmodError
+from .studio_engine.util import McmodError, write_json
 
 Progress = Callable[[str], None]
 
@@ -386,9 +386,23 @@ def verify_project(
 ) -> dict[str, Any]:
     root = Path(project_root).expanduser().resolve()
     profile = _profile_from_state(root, progress)
-    _emit(progress, f"正在启动开发服务端做冒烟验证（最长 {timeout} 秒）…")
-    report = verify_mod.verify_server(root, profile, timeout=timeout)
-    _emit(progress, verify_mod.summarize(report))
+    _emit(progress, "先检查 GameTest 是否有真实断言，再启动运行环境…")
+    gametest = verify_mod.verify_gametest(root, profile, timeout=max(timeout, 900))
+    _emit(progress, verify_mod.summarize(gametest))
+    _emit(progress, f"正在启动开发服务端冒烟验证（最长 {timeout} 秒）…")
+    server = verify_mod.verify_server(root, profile, timeout=timeout)
+    _emit(progress, verify_mod.summarize(server))
+    checks = [gametest, server]
+    diagnostics = [item for row in checks for item in row.get("diagnostics", [])]
+    report = {
+        "ok": all(bool(row.get("ok")) for row in checks),
+        "kind": "acceptance",
+        "checks": checks,
+        "diagnostics": diagnostics,
+        "unverified": any(bool(row.get("unverified")) for row in checks),
+    }
+    write_json(root / ".mcmod" / "verify-acceptance.json", report)
+    _emit(progress, "运行时验收：" + ("通过" if report["ok"] else "未通过"))
     return report
 
 
@@ -400,6 +414,11 @@ def package_project(
     root = Path(project_root).expanduser().resolve()
     spec = read_spec(root)
     profile = _profile_from_state(root, progress)
+    _emit(progress, "发布前先执行 GameTest 验收…")
+    gametest = verify_mod.verify_gametest(root, profile, timeout=900)
+    _emit(progress, verify_mod.summarize(gametest))
+    if not gametest.get("ok"):
+        raise StudioError("GameTest 未通过或未验证，拒绝打包；请修复测试后重新验收。")
     _emit(progress, "正在打包并生成发布元数据…")
     report = package_mod.package(root, spec, profile)
     _emit(progress, package_mod.summarize(report))

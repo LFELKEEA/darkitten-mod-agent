@@ -342,8 +342,9 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
          "port": {"type": "integer"}}),
     _fn("game_playtest",
         "真实玩法冒烟测试：切创造、转头、前进/跳跃、放置并挖掉方块、召唤并攻击生物、"
-        "使用物品、读背包、截图，逐项返回位置/方块/实体/血量变化。用于证明后台真的能操作角色。",
+        "使用物品、读背包、截图，逐项返回位置/方块/实体/血量变化。默认仅验证原版玩家控制链路；传 entity_id 时才会严格验证指定 Mod 实体，缺失时绝不回退到原版生物。",
         {"seconds": {"type": "integer", "description": "移动阶段时长，默认 2"},
+         "entity_id": {"type": "string", "description": "可选：要实际生成并攻击的 Mod 实体资源 ID（namespace:path）；提供后禁止回退到原版僵尸"},
          "port": {"type": "integer"}}),
     _fn("mcdev_install_probe", "安装开发探针", {"probe_jar": _TEXT}),
     _fn("mcdev_scenario", "执行 YAML 场景卡片或步骤",

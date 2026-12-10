@@ -10,6 +10,7 @@ are never touched.
 from __future__ import annotations
 
 import math
+import re
 import time
 from typing import Any, Callable
 
@@ -142,9 +143,13 @@ def goto(x: float, z: float, *, port: int | None = None, timeout: float = 25.0,
 
 
 def playtest(*, side: str = "client", port: int | None = None, seconds: int = 2,
-             log: Callable[[str], None] | None = None) -> dict:
+             entity_id: str = "", log: Callable[[str], None] | None = None) -> dict:
     """Run the real gameplay smoke test and return per-step evidence."""
     rec = _Recorder(log)
+    entity_id = str(entity_id or "").strip().lower()
+    if entity_id and not re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_./-]+", entity_id):
+        return {"ok": False, "reason": "entity_id 必须是合法的 namespace:path 资源 ID", "steps": [],
+                "feature_specific": True}
     side = side if side in {"client", "server"} else "client"
     # This scenario only makes sense for an integrated dev client.
     side = "client"
@@ -272,7 +277,11 @@ def playtest(*, side: str = "client", port: int | None = None, seconds: int = 2,
             pos=[bx, by, bz], before=before_block, after=after_block)
 
     # ---- summon + attack a mob ---------------------------------------
-    target_type = "twilight_grove:moss_crawler"
+    # Without an explicit entity_id this is only a vanilla control-path smoke
+    # test. With a mod entity ID, never fall back to a zombie: that would turn
+    # a missing/broken mod entity into a false green result.
+    feature_entity = bool(entity_id)
+    target_type = entity_id or "minecraft:zombie"
     sx, sy, sz = ax + 2, ay, az + 2
     _command_any(f"fill {sx} {sy} {sz} {sx} {sy + 1} {sz} minecraft:air", port)
     _command_any(f"summon {target_type} {sx + 0.5:.2f} {sy:.2f} {sz + 0.5:.2f}", port)
@@ -283,16 +292,9 @@ def playtest(*, side: str = "client", port: int | None = None, seconds: int = 2,
         if str(entity.get("type")) == target_type:
             target = entity
             break
-    if target is None:
-        # fall back to a vanilla mob so the step still proves attack works
-        target_type = "minecraft:zombie"
-        _command_any(f"summon {target_type} {sx + 0.5:.2f} {sy:.2f} {sz - 2.0:.2f}", port)
-        time.sleep(1.2)
-        near = _state(port)
-        for entity in near.get("nearby") or []:
-            if str(entity.get("type")) == target_type:
-                target = entity
-                break
+    if feature_entity:
+        rec.add("mod_entity_spawn", target is not None, type=target_type,
+                reason="指定 Mod 实体未出现在附近实体列表" if target is None else "实体已生成")
     attacked = False
     killed = False
     health_before = health_after = None
@@ -370,4 +372,8 @@ def playtest(*, side: str = "client", port: int | None = None, seconds: int = 2,
     summary = rec.summary()
     summary["player"] = name
     summary["gameMode"] = _state(port).get("gameMode")
+    summary["feature_specific"] = bool(entity_id)
+    summary["tested_entity"] = target_type
+    if not entity_id:
+        summary["scope_note"] = "仅验证原版玩家控制链路；不代表任何 Mod 自定义实体已通过验收。"
     return summary

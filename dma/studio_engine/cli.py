@@ -43,6 +43,13 @@ def _spec_for(project: Path) -> dict[str, Any]:
     return spec
 
 
+def _allowed_missing_gametest(result: dict[str, Any]) -> bool:
+    codes = {str(item.get("code") or "") for item in result.get("diagnostics", []) if isinstance(item, dict)}
+    return bool(result.get("kind") == "gametest" and result.get("skipped")
+                and result.get("unverified") and "GAMETEST_MISSING" in codes
+                and codes <= {"GAMETEST_MISSING"})
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     report = doctor(Path(args.project) if args.project else None)
     print(summarize_doctor(report))
@@ -191,7 +198,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
                                      timeout=args.timeout, quick_play=args.quick_play or ""))
     for result in results:
         print(summarize_verify(result))
-    ok = all(r.get("ok") or r.get("skipped") for r in results)
+    ok = all(r.get("ok") for r in results)
+    if getattr(args, "allow_unverified", False):
+        ok = all(r.get("ok") or _allowed_missing_gametest(r) for r in results)
     if args.json:
         print(json.dumps(results, ensure_ascii=False, indent=2))
     return 0 if ok else 1
@@ -201,6 +210,15 @@ def cmd_package(args: argparse.Namespace) -> int:
     project = _project(args.project)
     profile = _profile_for(project)
     spec = _spec_for(project)
+    print("\n== 发布前 GameTest 验收 ==")
+    gametest = verify_gametest(project, profile, timeout=args.verify_timeout)
+    print(summarize_verify(gametest))
+    if not gametest.get("ok"):
+        if getattr(args, "allow_unverified", False) and _allowed_missing_gametest(gametest):
+            print("注意：用户显式允许缺少 GameTest 的未验证打包。")
+        else:
+            print("GameTest 未通过或仍有占位断言，禁止打包。")
+            return 1
     report = package_project(project, spec, profile)
     print(summarize_package(report))
     if args.json:
@@ -283,6 +301,19 @@ def cmd_run(args: argparse.Namespace) -> int:
             print("构建失败，停止。")
             return 1
 
+        # Run the cheap static GameTest quality gate before starting a dedicated
+        # server. A TODO-only suite should fail in seconds, not after a long boot.
+        print("\n== G4.5 GameTest 行为验证 ==")
+        gametest = verify_gametest(project, profile, timeout=args.verify_timeout)
+        print(summarize_verify(gametest))
+        gametest_ok = bool(gametest.get("ok"))
+        if getattr(args, "allow_unverified", False) and _allowed_missing_gametest(gametest):
+            gametest_ok = True
+            print("注意：用户显式允许缺少 GameTest 的未验证交付；该功能仍标记为未验证。")
+        stages.append(("gametest", gametest_ok))
+        if not gametest_ok:
+            print("GameTest 未通过或不存在，停止打包。")
+            return 1
         if not args.no_server:
             print("\n== G4 服务端冒烟 ==")
             server = verify_server(project, profile, timeout=args.verify_timeout)
@@ -428,10 +459,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--wait", type=int, default=50, help="客户端进入标题后等待秒数")
     p.add_argument("--quick-play", help="直连地址，例如 127.0.0.1:25565")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--allow-unverified", action="store_true",
+                   help="显式允许缺少 GameTest 的未验证结果；默认阻断")
     p.set_defaults(func=cmd_verify)
 
     p = sub.add_parser("package", help="收集 jar 并生成发布元数据")
     p.add_argument("project", nargs="?", default=".")
+    p.add_argument("--verify-timeout", type=int, default=900)
+    p.add_argument("--allow-unverified", action="store_true",
+                   help="仅允许缺少 GameTest 时未验证打包；不会放行 TODO/恒真断言")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_package)
 
@@ -473,6 +509,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-server", action="store_true")
     p.add_argument("--no-client", action="store_true")
     p.add_argument("--strict-audit", action="store_true")
+    p.add_argument("--allow-unverified", action="store_true",
+                   help="允许缺少 GameTest 的未验证交付；默认阻断")
     p.add_argument("--iterations", type=int, default=4)
     p.add_argument("--timeout", type=int, default=1800)
     p.add_argument("--verify-timeout", type=int, default=600)

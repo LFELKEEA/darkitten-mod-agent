@@ -4192,6 +4192,7 @@ class AgentWorker(QObject):
                     side=side,
                     port=port,
                     seconds=max(1, min(10, _arg_int(args, "seconds", 2))),
+                    entity_id=str(args.get("entity_id") or ""),
                     log=lambda text: self.status.emit(f"[playtest] {text}"[-200:]),
                 )
             except Exception as exc:  # noqa: BLE001 - 失败要返回证据而不是抛出
