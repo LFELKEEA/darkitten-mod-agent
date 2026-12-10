@@ -19,7 +19,7 @@ from dma.kernel.gate import verify
 from dma.kernel.spec import ModSpec
 from dma.kernel.spec import derive_spec
 from dma.kernel.tools import configgen, diagnostics, library, matrix, migration
-from dma.kernel.workflow import Task
+from dma.kernel.workflow import Task, Workflow, WorkflowDependencyError
 from dma.kernel_bridge import KernelBridge
 from dma.mcdev.process import LaunchManager
 from dma.memory import MemoryStore
@@ -103,13 +103,13 @@ class GateTests(TempDataCase):
         report = verify(self.spec(), task, self.tmp, build_ok=True)
         self.assertTrue(report.passed)
 
-    def test_verify_runtime_is_warning_only(self) -> None:
+    def test_verify_runtime_failure_blocks_delivery(self) -> None:
         task = Task("T92-verify", "验证", "verify", acceptance=["runtime"])
         report = verify(self.spec(), task, self.tmp, runtime_ok=False)
-        self.assertTrue(report.passed)
+        self.assertFalse(report.passed)
         check = report.checks[0]
-        self.assertFalse(check.required)
-        self.assertFalse(check.blocking)
+        self.assertTrue(check.required)
+        self.assertTrue(check.blocking)
 
     def test_acceptance_task_blocks_without_manual_confirmation(self) -> None:
         task = Task(
@@ -127,6 +127,30 @@ class GateTests(TempDataCase):
             build_ok=True, manual_ok=True, report=Report(),
         )
         self.assertTrue(report.passed)
+
+
+class WorkflowGraphValidationTests(unittest.TestCase):
+    def test_missing_dependency_is_rejected(self) -> None:
+        workflow = Workflow(
+            idea="demo",
+            tasks=[Task("A", "A"), Task("B", "B", depends_on=["MISSING"])],
+        )
+        with self.assertRaises(WorkflowDependencyError):
+            workflow.ready_tasks()
+
+    def test_self_dependency_is_rejected(self) -> None:
+        workflow = Workflow(
+            idea="demo", tasks=[Task("A", "A", depends_on=["A"])],
+        )
+        with self.assertRaises(WorkflowDependencyError):
+            workflow.order()
+
+    def test_duplicate_task_ids_are_rejected(self) -> None:
+        workflow = Workflow(
+            idea="demo", tasks=[Task("A", "A"), Task("A", "duplicate")],
+        )
+        with self.assertRaises(WorkflowDependencyError):
+            workflow.order()
 
 
 # ----------------------------------------------------------------------
@@ -166,6 +190,30 @@ class KernelBridgeTests(TempDataCase):
         self.assertEqual(feature_id, "item")
         task = self.bridge.workflow.task("F-item")
         self.assertEqual(task.status, "running")
+
+    def test_record_edit_invalidates_previous_build_and_downstream_evidence(self) -> None:
+        feature = self.bridge.workflow.task("F-item")
+        self.bridge.workflow.complete(feature.id, evidence=["old-feature-pass"])
+        self.bridge.workflow.complete("T90-lint", evidence=["old-lint-pass"])
+        self.bridge.workflow.complete("T91-build", evidence=["old-build-pass"])
+        self.bridge.last_build_ok = True
+        self.bridge.last_test_ok = True
+        self.bridge.last_runtime_ok = True
+        self.bridge.last_lint = Report()
+
+        self.bridge.record_edit(
+            "src/main/java/com/example/kernel/item/RubyItem.java"
+        )
+
+        self.assertIsNone(self.bridge.last_build_ok)
+        self.assertIsNone(self.bridge.last_test_ok)
+        self.assertIsNone(self.bridge.last_runtime_ok)
+        self.assertIsNone(self.bridge.last_lint)
+        self.assertEqual(feature.status, "running")
+        self.assertEqual(feature.evidence, [])
+        self.assertEqual(self.bridge.workflow.task("T90-lint").status, "pending")
+        self.assertEqual(self.bridge.workflow.task("T91-build").status, "pending")
+        self.assertEqual(self.bridge.workflow.task("T91-build").evidence, [])
 
     def test_finalize_blocks_on_failed_build(self) -> None:
         text = self.bridge.finalize(build_ok=False, test_ok=False)

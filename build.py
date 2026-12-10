@@ -22,14 +22,11 @@ BUILD = ROOT / "build"
 APP_DIST = DIST / "DarkittenModAgent"
 ZIP_NAME = f"DarkittenModAgent-{APP_VERSION}.zip"
 NOTES = [
-    "全版本固定骨架：Fabric / Forge / NeoForge 共 13 条版本线，坐标、Java 级别、元数据与模板一起锁定；没有固定模板的版本会明确报错，不会静默换版本。",
-    "离线 API 索引：按平台 × 版本收录类与成员签名，api_lookup 先查本地索引，再查 sources.jar 与 dev_docs。",
-    "分片仲裁 mc_arbitrate：冻结契约 → 分片 BRIEF → 21 条确定性审计 → 合并依赖与生命周期 → 按编译错误定点回分片；重复 merge 幂等。",
-    "构建 JDK 按 toolchain 与 wrapper 兼容上限选择，不再用 Java 25 起老 Gradle。",
-    "Forge 1.20.1 的 mods.toml 占位符补齐，新建工程不再在 processResources 阶段失败。",
-    "Fabric 本地 Maven 代理补上 maven.fabricmc.net，镜像模式下也能解析 intermediary。",
-    "五个内置工坊模板补齐 // [mc:dependencies]、// [mc:fields]、// [mc:init] 合并锚点，并新增锚点回归测试。",
-    "验证：真实构建 Fabric 1.21.11、Forge 1.20.1、NeoForge 1.21.1 全部 BUILD SUCCESSFUL；分片工程走完 freeze → brief → audit → merge → 幂等 merge → route → status；全量 658 项测试通过。",
+    "源码编辑后缓存失效：任何源码、资源或构建文件改动都会清空 build / 单元测试 / runtime / lint 结果，受影响任务与下游验收、打包全部重置，不能再拿旧证据收尾。",
+    "任务图严格校验：重复或空任务 ID、自依赖、引用不存在的依赖都会抛 WorkflowDependencyError，非法任务图不能产生 ready tasks。",
+    "runtime 验证改为强制门禁：适用 feature 与 verify 任务的运行时检查为阻塞项，缺失结果不再视为成功交付，不支持时明确标记未验证。",
+    "禁止 Agent 伪造用户确认：manual_ok / force 必须由内部调用者显式 user_confirmed 才生效，Agent 工具路由不暴露该能力。",
+    "验证：dma 与 tests 编译通过；内核与工作流目标测试 71 项通过；全量 663 项测试通过。",
 ]
 
 

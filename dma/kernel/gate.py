@@ -113,7 +113,10 @@ def _system_items(task: Task) -> list[AcceptanceItem]:
             params = {"levels": ["P0", "P1", "P2", "P3"], "fail_on": "error"}
         elif item_id == "package":
             params = {"patterns": ["build/libs/*.jar"]}
-        required = not (task.kind == "verify" and item_id == "runtime")
+        # Runtime verification is a release requirement for verify tasks.
+        # A missing runtime result must be reported as unverified, not silently
+        # treated as a successful delivery.
+        required = True
         rows.append(
             AcceptanceItem(item_id, kind, item_id, required, params)
         )

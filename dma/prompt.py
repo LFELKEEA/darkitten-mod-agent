@@ -332,7 +332,7 @@ AI 游戏控制（Forge 1.20.1 开发客户端；先 mcdev_prepare kind=both 或
 - workflow_status 查看进度和当前任务: {"tool":"workflow_status"}
 - workflow_next 取可执行任务: {"tool":"workflow_next","limit":5}
 - workflow_complete 过验收门禁后再完成: {"tool":"workflow_complete","task_id":"F-item","evidence":["build=pass"]}
-  // 必需项无法自动验证时才传 "manual_ok":true；"force":true 只在用户明确确认后使用
+  // manual_ok / force 仅供内部界面确认，Agent 传入会被拒绝；无法自动验证时如实标记“未验证”
 - workflow_fail / workflow_skip / workflow_reopen: {"tool":"workflow_fail","task_id":"F-item","detail":"缺少注册"}
 - contract_freeze 重构前冻结公共 API: {"tool":"contract_freeze","note":"重构注册层之前"}
 - contract_check 审计删除与签名变更: {"tool":"contract_check","strict_resources":true}

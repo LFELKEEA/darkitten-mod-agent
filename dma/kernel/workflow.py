@@ -38,6 +38,10 @@ class WorkflowCycleError(ValueError):
     """Raised when the task graph contains a dependency cycle."""
 
 
+class WorkflowDependencyError(ValueError):
+    """Raised when task ids or dependency references are invalid."""
+
+
 class AcceptanceBlocked(RuntimeError):
     """Raised when a task is completed without satisfying its acceptance."""
 
@@ -118,20 +122,30 @@ class Task:
 def topological_order(tasks: Iterable[Task | dict[str, Any]]) -> list[Task]:
     """Return tasks in dependency order.
 
-    Unknown dependencies are ignored (a task may reference a capability that
-    was removed from the spec).  Cycles raise :class:`WorkflowCycleError`.
+    Unknown, duplicate and self dependencies are rejected. Cycles raise
+    :class:`WorkflowCycleError`; invalid graphs never become executable.
     """
 
     items: list[Task] = [
         item if isinstance(item, Task) else Task.from_dict(item) for item in tasks
     ]
+    ids = [item.id for item in items]
+    if any(not task_id for task_id in ids):
+        raise WorkflowDependencyError("任务 ID 不能为空")
+    duplicates = sorted({task_id for task_id in ids if ids.count(task_id) > 1})
+    if duplicates:
+        raise WorkflowDependencyError("任务 ID 重复：" + ", ".join(duplicates))
     by_id = {item.id: item for item in items}
     indegree: dict[str, int] = {item.id: 0 for item in items}
     children: dict[str, list[str]] = {item.id: [] for item in items}
     for item in items:
         for dep in item.depends_on:
-            if dep not in by_id or dep == item.id:
-                continue
+            if dep == item.id:
+                raise WorkflowDependencyError(f"任务 {item.id} 不能依赖自身")
+            if dep not in by_id:
+                raise WorkflowDependencyError(
+                    f"任务 {item.id} 引用了不存在的依赖：{dep}"
+                )
             indegree[item.id] += 1
             children[dep].append(item.id)
 
@@ -193,8 +207,11 @@ class Workflow:
     def _done_dependencies(self, item: Task) -> bool:
         for dep in item.depends_on:
             other = self.task(dep)
+            # order() validates all references before this method is reached.
             if other is None:
-                continue
+                raise WorkflowDependencyError(
+                    f"任务 {item.id} 引用了不存在的依赖：{dep}"
+                )
             if other.status != DONE:
                 return False
         return True
@@ -291,6 +308,24 @@ class Workflow:
             item.detail = reason
         item.touch()
         self.updated_at = now_iso()
+
+    def invalidate_from(self, task_id: str, *, include_root: bool = True) -> list[str]:
+        """Invalidate a task and every downstream result after source edits.
+
+        Completed evidence is tied to the source state that produced it.  Any
+        edit to an upstream feature therefore resets downstream tasks,
+        including previously completed build, verification and packaging tasks.
+        """
+        self.require(task_id)
+        affected = ([task_id] if include_root else []) + self.blocked_ids(task_id)
+        for affected_id in affected:
+            item = self.require(affected_id)
+            item.status = PENDING
+            item.evidence.clear()
+            item.detail = "源文件已修改，旧验收证据已失效"
+            item.touch()
+        self.updated_at = now_iso()
+        return affected
 
     def reopen(self, task_id: str) -> None:
         """Reset a failed task and its downstream back to pending."""

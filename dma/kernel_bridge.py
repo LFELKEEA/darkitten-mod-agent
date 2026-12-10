@@ -183,6 +183,7 @@ class KernelBridge:
         evidence: list[str] | None = None,
         manual_ok: bool | None = None,
         force: bool = False,
+        user_confirmed: bool = False,
     ) -> dict[str, Any]:
         """Run the acceptance gate before marking a task done.
 
@@ -192,6 +193,11 @@ class KernelBridge:
         """
         if self.root is None or self.spec is None or self.workflow is None:
             return {"ok": False, "reason": "当前没有工程，无法更新任务图。"}
+        if (force or manual_ok is True) and not user_confirmed:
+            return {
+                "ok": False,
+                "reason": "人工验收/强制完成必须由用户在界面明确确认；Agent 工具参数不能代替用户确认。",
+            }
         try:
             task = self.workflow.require(task_id)
         except KeyError as exc:
@@ -306,17 +312,38 @@ class KernelBridge:
             return ""
         path = str(relative or "").replace("\\", "/").lstrip("./")
         feature = self.spec.record_edit(path)
-        if feature is None:
-            return ""
-        save_spec(self.spec, self.root)
-        task = self.workflow.task(f"F-{feature.id}")
-        if task is not None and task.status == "pending":
+
+        # Any source/build/resource edit invalidates cached verification.  The
+        # feature mapping determines the earliest DAG node to invalidate; for
+        # unmapped project files, invalidate the common quality pipeline.
+        self.last_build_ok = None
+        self.last_build_output = ""
+        self.last_test_ok = None
+        self.last_runtime_ok = None
+        self.last_lint = None
+
+        task_id = f"F-{feature.id}" if feature is not None else ""
+        if task_id and self.workflow.task(task_id) is None:
+            task_id = ""
+        if not task_id:
+            normalized = path.lower()
+            if (normalized.startswith(("src/", "build.gradle", "settings.gradle",
+                                       "gradle.properties", "gradle/"))):
+                task_id = "T90-lint"
+        if task_id:
             try:
-                self.workflow.start(task.id)
-            except Exception:
-                pass
-            save_workflow(self.workflow, self.root)
-        return feature.id
+                self.workflow.invalidate_from(task_id)
+                task = self.workflow.require(task_id)
+                if task.kind == "feature":
+                    self.workflow.start(task_id)
+                    if feature is not None:
+                        feature.status = "in_progress"
+            except Exception as exc:  # noqa: BLE001 - retain edit, surface note
+                self.notes.append(f"修改后任务证据失效处理失败：{exc}")
+        if feature is not None:
+            save_spec(self.spec, self.root)
+        save_workflow(self.workflow, self.root)
+        return feature.id if feature is not None else ""
 
     def lint(self, *, with_index: bool = True) -> tuple[Report | None, str]:
         if self.root is None:

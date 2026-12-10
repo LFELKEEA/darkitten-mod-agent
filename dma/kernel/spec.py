@@ -495,8 +495,8 @@ def _acceptance_for(feature_id: str, rules: Iterable[str], files: list[str]) -> 
         items.append(
             AcceptanceItem(
                 "runtime", "runtime",
-                "开发端/GameTest 运行时验证（缺失时只作为警告）",
-                False,
+                "开发端/GameTest 运行时验证必须通过；不支持时明确标记未验证",
+                True,
                 {"side": "server" if feature_id == "network" else "both"},
             )
         )
@@ -597,7 +597,7 @@ def derive_spec(
                 ["registry"],
                 [
                     AcceptanceItem("test", "test", "测试必须存在且通过", True, {"kind": "unit"}),
-                    AcceptanceItem("runtime", "runtime", "GameTest/场景断言（缺失时警告）", False, {"side": "both"}),
+                    AcceptanceItem("runtime", "runtime", "GameTest/场景断言必须通过；不支持时明确标记未验证", True, {"side": "both"}),
                 ],
             )
         )

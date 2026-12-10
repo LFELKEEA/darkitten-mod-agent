@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.9.1 — 2026-12-10
+
+这一版修「改完源码还能拿旧结果交差」和「Agent 自己替用户点确认」这两类可靠性问题，验收链不再接受过期证据。
+
+- **源码编辑后缓存失效**：任何受跟踪的源码、资源或构建文件被修改，都会清空 build、单元测试、runtime 与 lint 的缓存结果。受影响的 feature 任务重开为 running；下游 lint、build、runtime、acceptance、package 全部重置为 pending 并删除旧证据。未映射到 feature 的 `src/` 与 Gradle 配置编辑会让整条质量流水线失效，不能再拿改动前的构建结果收尾。
+- **任务图严格校验**：重复或空任务 ID、依赖自身、引用不存在的依赖都会抛 `WorkflowDependencyError`；非法任务图不能产生 ready tasks，避免带着坏图继续执行。
+- **runtime 验证改为强制门禁**：适用 feature 与 verify 系统任务的运行时检查改为阻塞项，缺失 runtime 结果不再被当作成功交付；环境不支持时明确标记「未验证」，而不是静默放过。
+- **禁止 Agent 伪造用户确认**：Agent 传入 `manual_ok=True` 或 `force=True` 会被拒绝，除非内部调用者显式传入 `user_confirmed=True`；Agent 工具路由不暴露该能力。专用 UI 确认入口留待后续版本。
+- **验证**：`python -m compileall -q dma tests` 通过；`tests/test_kernel_2_0.py` 与 `tests/test_workflow_tools.py` 共 71 项通过；全量 663 项测试通过。
+
 ## 3.9.0 — 2026-12-07
 
 这一版把 minecraft-dev 0.15.1 的工程化能力搬进内核：全版本固定骨架、离线 API 索引、分片仲裁，以及构建链路上的几个硬故障修复。

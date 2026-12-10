@@ -54,13 +54,19 @@ class WorkflowBridgeTests(TempDataCase):
             self.bridge.workflow.task("T91-build").status, "done"
         )
 
-    def test_force_complete_records_manual_override(self) -> None:
+    def test_agent_cannot_self_confirm_manual_override(self) -> None:
         self.bridge.last_build_ok = False
         result = self.bridge.complete_task("T91-build", force=True)
-        self.assertTrue(result["ok"], result)
+        self.assertFalse(result["ok"])
+        self.assertIn("用户在界面明确确认", result["reason"])
         self.assertEqual(
-            self.bridge.workflow.task("T91-build").detail, "人工强制确认"
+            self.bridge.workflow.task("T91-build").status, "pending"
         )
+
+    def test_agent_cannot_self_confirm_manual_acceptance(self) -> None:
+        result = self.bridge.complete_task("T99-acceptance", manual_ok=True)
+        self.assertFalse(result["ok"])
+        self.assertIn("不能代替用户确认", result["reason"])
 
     def test_failed_task_blocks_downstream(self) -> None:
         blocked = self.bridge.workflow.fail("T00-spec", "需求缺失")
