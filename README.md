@@ -2,7 +2,7 @@
 
 只写 Minecraft Java 模组的桌面 Agent。它不是“生成一段代码就结束”的聊天框：读工程、改代码、补资源、跑 Gradle、启动开发端、读取游戏状态并做断言，最后把可用的 JAR 交出来。
 
-界面用 PySide6，支持 Fabric、Forge、NeoForge、Architectury。当前版本 `3.9.2`；逐版本改动见 [CHANGELOG.md](CHANGELOG.md)。
+界面用 PySide6，支持 Fabric、Forge、NeoForge、Architectury。当前版本 `3.9.3`；逐版本改动见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 它适合谁
 
@@ -32,6 +32,7 @@
 
 ## 近期关键变化
 
+- **3.9.3**：设计阶段改为草案制，允许删改跑题节点；要求独特承诺、可玩循环、内容必要性与美术一致性；验收拆分「工程正确」与「模组值得玩」，核心机制必须有行为证据。
 - **3.9.2**：运行时验收 fail closed：缺 GameTest 不再算通过，新增测试质量门禁（TODO/恒真/无断言拦截）、GameTest 生成与 Fabric/Forge/NeoForge 执行接线、结构化 diagnostics，`game_playtest` 支持指定 Mod 实体。
 - **3.9.1**：修可靠性：源码改动后构建/测试/runtime/lint 缓存立即失效，任务图严格校验，runtime 验证成为强制门禁，Agent 不能伪造用户确认。
 - **3.9.0**：接入全版本固定骨架、离线 API 索引与分片仲裁 `mc_arbitrate`；修复 Forge 模板占位符和 Fabric 镜像依赖。
